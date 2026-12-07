@@ -1,0 +1,80 @@
+{
+  "type": "object",
+  "properties": {
+    "language": {
+      "type": "string",
+      "title": "提交信息语言",
+      "enum": [
+        "zh",
+        "en"
+      ],
+      "default": "zh"
+    },
+    "codexModel": {
+      "type": "string",
+      "title": "Codex 模型（空值使用 CLI 默认模型）",
+      "default": ""
+    },
+    "autoGenerate": {
+      "type": "boolean",
+      "title": "打开 Commit 时自动生成（仅空白消息，60 秒冷却，需 events.input 权限）",
+      "default": false
+    },
+    "autoCopy": {
+      "type": "boolean",
+      "title": "生成并成功填入后自动复制",
+      "default": false
+    },
+    "useCustomPrompt": {
+      "type": "boolean",
+      "title": "使用自定义提示词",
+      "default": false
+    },
+    "customPrompt": {
+      "type": "string",
+      "title": "自定义系统提示词",
+      "format": "multiline",
+      "default": ""
+    },
+    "openaiEndpoint": {
+      "type": "string",
+      "title": "OpenAI 完整 Chat Completions 地址",
+      "default": "https://api.openai.com/v1/chat/completions"
+    },
+    "openaiModel": {
+      "type": "string",
+      "title": "OpenAI 模型",
+      "default": "gpt-4o-mini"
+    },
+    "deepseekEndpoint": {
+      "type": "string",
+      "title": "DeepSeek 完整 Chat Completions 地址",
+      "default": "https://api.deepseek.com/v1/chat/completions"
+    },
+    "deepseekModel": {
+      "type": "string",
+      "title": "DeepSeek 模型",
+      "default": "deepseek-chat"
+    },
+    "qwenEndpoint": {
+      "type": "string",
+      "title": "通义千问 完整 Chat Completions 地址",
+      "default": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+    },
+    "qwenModel": {
+      "type": "string",
+      "title": "通义千问 模型",
+      "default": "qwen-plus"
+    },
+    "customEndpoint": {
+      "type": "string",
+      "title": "自定义 API 完整 Chat Completions 地址",
+      "default": ""
+    },
+    "customModel": {
+      "type": "string",
+      "title": "自定义 API 模型",
+      "default": ""
+    }
+  }
+}

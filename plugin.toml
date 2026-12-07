@@ -1,0 +1,77 @@
+id = "zhanghl.git-commit-tool"
+name = "Git Commit Tool"
+version = "0.1.0"
+description = "Codex / API 双模式提交信息生成，项目独立迭代标签，草稿保护。"
+authors = ["zhanghl"]
+license = "MIT"
+categories = ["vcs", "ai"]
+engines.openidea = "^1.21"
+wasm = "dist/plugin.wasm"
+activation = ["on-command:*", "on-view:commit-tool", "on-event:settings-changed", "on-event:action-performed"]
+
+[capabilities]
+required = ["project.read", "vcs.read", "vcs.write", "storage", "events", "clipboard"]
+optional = ["process:codex", "secrets", "net:api.openai.com", "net:api.deepseek.com", "net:dashscope.aliyuncs.com", "net:ask", "events.input"]
+
+[contributes.settings]
+title = "Git Commit Tool"
+schema = "settings.schema.json"
+
+[[contributes.views]]
+id = "commit-tool"
+title = "Git Commit Tool"
+location = "right"
+icon = "vcs"
+
+[[contributes.commands]]
+id = "generate"
+title = "Git Commit Tool: 生成提交信息"
+category = "Git Commit Tool"
+
+[[contributes.commands]]
+id = "show"
+title = "Git Commit Tool: 打开标签与预览"
+category = "Git Commit Tool"
+
+[[contributes.commands]]
+id = "settings"
+title = "Git Commit Tool: 打开设置"
+category = "Git Commit Tool"
+
+[[contributes.commands]]
+id = "permissions"
+title = "Git Commit Tool: 管理权限"
+category = "Git Commit Tool"
+
+[[contributes.commands]]
+id = "cancel"
+title = "Git Commit Tool: 取消生成"
+category = "Git Commit Tool"
+
+[[contributes.menus]]
+menu = "commit.message"
+command = "generate"
+
+[[contributes.menus]]
+menu = "commit.message"
+command = "show"
+
+[[contributes.secrets]]
+name = "api-openai"
+label = "OpenAI API Key"
+description = "保存在系统密钥链中，插件普通配置不保存密钥。"
+
+[[contributes.secrets]]
+name = "api-deepseek"
+label = "DeepSeek API Key"
+description = "保存在系统密钥链中，插件普通配置不保存密钥。"
+
+[[contributes.secrets]]
+name = "api-qwen"
+label = "通义千问 API Key"
+description = "保存在系统密钥链中，插件普通配置不保存密钥。"
+
+[[contributes.secrets]]
+name = "api-custom"
+label = "自定义 API API Key"
+description = "保存在系统密钥链中，插件普通配置不保存密钥。"

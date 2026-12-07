@@ -35,7 +35,7 @@ function bridge(initialError) {
 (async()=>{
   const result=document.getElementById('result'), iframe=document.querySelector('iframe');
   const panel=(await (await fetch('../ui/panel.html')).text()).replaceAll('__PROJECT_KEY__','test-project')
-    .replace('__AI_ICON__',await (await fetch('../assets/icons/ai-toolbar.uri')).text());
+    .replace('__AI_ICON__',await (await fetch('../assets/icons/commit-tool-vector.svg')).text());
   const check=(ok,message)=>{if(!ok)throw Error(message);};
   const wait=async(fn)=>{const until=Date.now()+2500;while(!fn()){if(Date.now()>until)throw Error('condition timed out');await new Promise(r=>setTimeout(r,10));}};
   async function boot(initialError=false){

@@ -460,7 +460,6 @@ impl GitCommitTool {
         match id {
             "generate" => self.generate(ctx, false),
             "regenerate" => self.generate(ctx, true),
-            "show" => host::reveal_view(VIEW),
             "settings" => host::reveal_view(preferences::VIEW),
             "permissions" => host::open_permissions(),
             "add" | "detect" | "delete" | "clear" => self.tags(ctx, id),

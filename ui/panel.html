@@ -39,7 +39,7 @@
   .primary { background: var(--openidea-accent); color: var(--openidea-fg-on-accent); border-color: transparent; }
   .primary:hover:not(:disabled) { background: var(--openidea-accent); filter: brightness(1.1); }
   .generate { display: inline-flex; align-items: center; gap: 5px; }
-  .generate img { width: 18px; height: 18px; }
+  .generate svg { width: 18px; height: 18px; }
   .hint { font-size: 11px; line-height: 1.5; margin: 0; }
   #status { border-top: 1px solid var(--openidea-border); padding-top: 7px; min-height: 25px; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
   #status.error { color: var(--openidea-danger); }
@@ -57,7 +57,7 @@
     </fieldset>
     <div class="splitter" role="separator" aria-orientation="horizontal" aria-label="调整标签区域高度" tabindex="0" data-split="0"></div>
     <fieldset><legend>不拼接标签</legend>
-      <div class="row"><button class="generate" data-action="generate" title="分析勾选变更，生成后填入 Commit 面板"><img src="__AI_ICON__" alt="">生成 Commit 信息</button><button data-action="regenerate" title="忽略缓存，重新生成" aria-label="重新生成">↻</button><button data-action="cancel" hidden>取消生成</button><span class="spacer"></span><button data-action="copy-body">复制正文</button></div>
+      <div class="row"><button class="generate" data-action="generate" title="分析勾选变更，生成后填入 Commit 面板"><span aria-hidden="true">__AI_ICON__</span>生成 Commit 信息</button><button data-action="regenerate" title="忽略缓存，重新生成" aria-label="重新生成">↻</button><button data-action="cancel" hidden>取消生成</button><span class="spacer"></span><button data-action="copy-body">复制正文</button></div>
       <textarea id="body" aria-label="不拼接标签的提交信息" placeholder="生成后可在这里编辑提交信息" spellcheck="false"></textarea>
     </fieldset>
     <div class="splitter" role="separator" aria-orientation="horizontal" aria-label="调整预览区域高度" tabindex="0" data-split="1"></div>

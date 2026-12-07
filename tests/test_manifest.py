@@ -8,6 +8,23 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[1]
 
 class ManifestContract(unittest.TestCase):
+    def test_only_generation_is_contributed_to_commit_toolbar(self):
+        manifest = tomllib.loads((ROOT / 'plugin.toml').read_text())
+        self.assertEqual([m['command'] for m in manifest['contributes']['menus'] if m['menu'] == 'commit.message'], ['generate'])
+        self.assertNotIn('show', [c['id'] for c in manifest['contributes']['commands']])
+
+    def test_settings_has_one_current_entry_and_keeps_existing_keys(self):
+        import json
+        manifest = tomllib.loads((ROOT / 'plugin.toml').read_text())
+        settings = manifest['contributes']['settings']
+        self.assertEqual(settings['title'], 'Git Commit Tool')
+        self.assertFalse(settings.get('pages'))
+        self.assertEqual(settings['schema'], 'settings.schema.json')
+        properties = json.loads((ROOT / settings['schema']).read_text())['properties']
+        self.assertIn('language', properties)
+        self.assertIn('customPrompt', properties)
+        self.assertIn('customEndpoint', properties)
+
     def test_commit_toolbar_uses_registered_view_icon(self):
         manifest = tomllib.loads((ROOT / 'plugin.toml').read_text())
         commands = {c['id']: c for c in manifest['contributes']['commands']}

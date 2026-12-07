@@ -1,10 +1,10 @@
 id = "zhanghl.git-commit-tool"
 name = "Git Commit Tool"
-version = "0.1.2"
+version = "0.1.4"
 description = "Codex / API 双模式提交信息生成，项目独立迭代标签，草稿保护。"
 authors = ["zhanghl"]
 license = "MIT"
-icon = "assets/icons/commit-tool.svg"
+icon = "assets/icons/commit-tool-vector.svg"
 categories = ["vcs", "ai"]
 engines.openidea = "^1.21"
 wasm = "dist/plugin.wasm"
@@ -16,24 +16,19 @@ optional = ["process:codex", "secrets", "net:api.openai.com", "net:api.deepseek.
 
 [contributes.settings]
 title = "Git Commit Tool"
+
 schema = "settings.schema.json"
 
 [[contributes.views]]
 id = "commit-tool"
 title = "Git Commit Tool"
 location = "right"
-icon = "assets/icons/commit-tool.svg"
+icon = "assets/icons/commit-tool-vector.svg"
 
 [[contributes.commands]]
 id = "generate"
 icon = "ext:zhanghl.git-commit-tool/view-commit-tool"
 title = "Git Commit Tool: 生成提交信息"
-category = "Git Commit Tool"
-
-[[contributes.commands]]
-id = "show"
-icon = "ext:zhanghl.git-commit-tool/view-commit-tool"
-title = "Git Commit Tool: 打开标签与预览"
 category = "Git Commit Tool"
 
 [[contributes.commands]]
@@ -54,10 +49,6 @@ category = "Git Commit Tool"
 [[contributes.menus]]
 menu = "commit.message"
 command = "generate"
-
-[[contributes.menus]]
-menu = "commit.message"
-command = "show"
 
 [[contributes.secrets]]
 name = "api-openai"

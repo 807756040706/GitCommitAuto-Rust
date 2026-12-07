@@ -12,5 +12,9 @@
 - 验证：`cargo fmt --check`、`cargo test --locked`、`cargo clippy --locked --all-targets -- -D warnings`、`bash scripts/build.sh`。
 - 交付前使用 check 技能，说明真实验证范围；未执行的宿主运行或真实 API 验证不得宣称通过。
 
-- 独立设置按项目保存，首次读取继承宿主原生配置，保存采用版本指纹避免覆盖其他窗口修改；原生设置保留为兼容来源。密钥只写入声明的宿主 secrets，HTML 只接收是否已设置，不回显密钥。
+- 独立设置按项目保存，首次读取继承宿主原生配置，保存采用版本指纹避免覆盖其他窗口修改；系统设置树只保留 Git Commit Tool 单节点，不区分新旧版本，保留配置键以兼容已有值。密钥只写入声明的宿主 secrets，HTML 只接收是否已设置，不回显密钥。
 - Commit 工具栏图标复用已注册的视图图标名称，避免宿主 0.1.58 菜单缓存异步命令 SVG 的占位图标；构建执行 manifest 回归检查。
+
+- Commit 工具栏仅贡献 generate，不再贡献 show。宿主 0.1.58 的独立 Settings 窗口不投射插件 dialogs，也不处理 revealView，不能在原生页放置调用 reveal_view 的跳转按钮；完整设置对话框从项目面板齿轮打开。
+
+- 安装列表、侧边栏、Commit 工具栏和 HTML 生成按钮共用 `assets/icons/commit-tool-vector.svg`。图标使用平滑几何路径，禁止将小 PNG 逐像素转成 SVG；保留纯 SVG、16 KiB 上限和小尺寸预览验证。

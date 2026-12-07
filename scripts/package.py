@@ -35,8 +35,7 @@ files = {
     "docs/适配验证.md": ROOT / "docs/适配验证.md",
     "LICENSE": ROOT / "LICENSE",
     "NOTICE": ROOT / "NOTICE",
-    "assets/icons/commit-tool.svg": ROOT / "assets/icons/commit-tool.svg",
-    "assets/icons/ai-toolbar.svg": ROOT / "assets/icons/ai-toolbar.svg",
+    "assets/icons/commit-tool-vector.svg": ROOT / "assets/icons/commit-tool-vector.svg",
     "OPENIDEA-SDK-LICENSE": sdk / "LICENSE",
 }
 # Every manifest icon must be present and fit the host's package-icon bound.

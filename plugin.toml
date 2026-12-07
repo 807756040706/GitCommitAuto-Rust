@@ -1,9 +1,10 @@
 id = "zhanghl.git-commit-tool"
 name = "Git Commit Tool"
-version = "0.1.0"
+version = "0.1.1"
 description = "Codex / API 双模式提交信息生成，项目独立迭代标签，草稿保护。"
 authors = ["zhanghl"]
 license = "MIT"
+icon = "assets/icons/commit-tool.svg"
 categories = ["vcs", "ai"]
 engines.openidea = "^1.21"
 wasm = "dist/plugin.wasm"
@@ -21,15 +22,17 @@ schema = "settings.schema.json"
 id = "commit-tool"
 title = "Git Commit Tool"
 location = "right"
-icon = "vcs"
+icon = "assets/icons/commit-tool.svg"
 
 [[contributes.commands]]
 id = "generate"
+icon = "assets/icons/ai-toolbar.svg"
 title = "Git Commit Tool: 生成提交信息"
 category = "Git Commit Tool"
 
 [[contributes.commands]]
 id = "show"
+icon = "assets/icons/commit-tool.svg"
 title = "Git Commit Tool: 打开标签与预览"
 category = "Git Commit Tool"
 

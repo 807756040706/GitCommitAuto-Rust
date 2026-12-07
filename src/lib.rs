@@ -1,10 +1,11 @@
 mod domain;
 mod providers;
+mod ui;
 
 use domain::{
     BACKENDS, Config, ProjectState, changes_hash, clean_message, hash, prompts, request_hash,
 };
-use openidea_plugin::views::{Body, Button, Field, FieldValue, View, ViewEvent, Viewport, Views};
+use openidea_plugin::views::{Body, View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
     CommitDraft, Context, Error, Event, EventKind, Invocation, NotificationLevel, Plugin, host,
     register_plugin,
@@ -32,6 +33,8 @@ pub struct GitCommitTool {
     statuses: HashMap<String, String>,
     auto_attempts: HashMap<String, Instant>,
     auto_pending: HashSet<String>,
+    ui_serial: u64,
+    ui_epoch: Option<String>,
 }
 
 fn project_key(ctx: &Invocation) -> Result<(host::Project, String), Error> {
@@ -315,9 +318,14 @@ impl GitCommitTool {
                 self.cancel(&key);
                 Ok(())
             }
-            "copy" => {
+            "copy" | "copy-body" => {
                 let (_, key) = project_key(ctx)?;
-                let text = load(&key)?.message();
+                let state = load(&key)?;
+                let text = if id == "copy-body" {
+                    domain::strip_tags(&state.body).to_owned()
+                } else {
+                    state.message()
+                };
                 if text.is_empty() {
                     return Err("还没有可复制的提交信息".into());
                 }
@@ -430,6 +438,74 @@ impl Plugin for GitCommitTool {
     }
 }
 
+impl GitCommitTool {
+    fn send_snapshot(
+        &mut self,
+        ctx: &Invocation,
+        reply: Option<(u64, &str)>,
+        error: Option<String>,
+    ) -> Result<(), Error> {
+        let (project, key) = project_key(ctx)?;
+        let state = load(&key)?;
+        let branch = project
+            .vcs_status()?
+            .and_then(|s| s.branch)
+            .unwrap_or_else(|| "未检出分支".into());
+        let run = self.running.get(&key);
+        let body = run.map(|r| r.transport.preview()).unwrap_or(&state.body);
+        // The host can reclaim idle Rust instances while retaining the HTML frame.
+        let epoch = self.ui_epoch.get_or_insert_with(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+                .to_string()
+        });
+        self.ui_serial += 1;
+        let message = serde_json::json!({
+            "project": key, "id": reply.map(|r| r.0), "client": reply.map(|r| r.1),
+            "epoch": epoch, "serial": self.ui_serial, "error": error,
+            "state": {
+                "branch": branch, "backend": state.backend,
+                "tags": state.tags, "selected": state.selected,
+                "body": body, "preview": domain::merge_tag(body, &state.selected),
+                "busy": run.is_some(),
+                "status": self.statuses.get(&key).map(String::as_str)
+                    .unwrap_or("准备就绪：选择生成方式和迭代标签")
+            }
+        });
+        host::post_view_message(VIEW, &message.to_string())
+    }
+
+    fn frame_event(&mut self, event: ui::Event, ctx: &Invocation) -> Result<(), Error> {
+        let (_, key) = project_key(ctx)?;
+        if !matches!(event, ui::Event::Ready)
+            && !matches!(&event, ui::Event::Action { action } if action == "cancel")
+            && self.running.contains_key(&key)
+        {
+            return Err("生成期间不能修改内容，请先取消".into());
+        }
+        match event {
+            ui::Event::Ready => Ok(()),
+            ui::Event::Field { field, value } => {
+                self.handle(VIEW, ViewEvent::Field(field, value), ctx)
+            }
+            ui::Event::Action { action } => match action.as_str() {
+                "generate" | "regenerate" | "cancel" | "copy" | "copy-body" | "apply"
+                | "detect" | "delete" | "clear" | "settings" => self.action(&action, ctx),
+                _ => Err("无效面板操作".into()),
+            },
+            ui::Event::AddTag { value } => {
+                let mut state = load(&key)?;
+                state.add_tag(&value)?;
+                save(&key, &state)?;
+                self.sync_tag(&key, &mut state);
+                Ok(())
+            }
+        }
+    }
+}
+
 impl Views for GitCommitTool {
     fn render(
         &mut self,
@@ -437,109 +513,37 @@ impl Views for GitCommitTool {
         _viewport: Option<Viewport>,
         ctx: &Invocation,
     ) -> Result<View, Error> {
-        let Ok((project, key)) = project_key(ctx) else {
+        let Ok((_, key)) = project_key(ctx) else {
             return Ok(View::message(
                 "打开 Git 项目后，在 Commit 面板勾选变更，再生成提交信息。",
             ));
         };
-        let state = load(&key)?;
-        let branch = project
-            .vcs_status()?
-            .and_then(|s| s.branch)
-            .unwrap_or_else(|| "未检出分支".into());
-        let running = self.running.get(&key);
-        let busy = running.is_some();
-        let mut tags = vec![NO_TAG.to_owned()];
-        tags.extend(state.tags.clone());
-        let body = running
-            .map(|r| r.transport.preview())
-            .unwrap_or(&state.body);
-        let fields = vec![
-            Field::new("branch", "当前分支", FieldValue::label(&branch)),
-            Field::new(
-                "backend",
-                "生成方式",
-                if busy {
-                    FieldValue::label(&state.backend)
-                } else {
-                    FieldValue::Choice(
-                        BACKENDS.iter().map(|s| s.to_string()).collect(),
-                        state.backend.clone(),
-                    )
-                },
-            ),
-            Field::new(
-                "tag",
-                "迭代标签",
-                if busy {
-                    FieldValue::label(&state.selected)
-                } else {
-                    FieldValue::Choice(
-                        tags,
-                        if state.selected.is_empty() {
-                            NO_TAG.into()
-                        } else {
-                            state.selected.clone()
-                        },
-                    )
-                },
-            ),
-            Field::new(
-                "body",
-                "提交正文",
-                if busy {
-                    FieldValue::readonly_text(body, true)
-                } else {
-                    FieldValue::Multiline(body.to_owned())
-                },
-            ),
-            Field::new(
-                "preview",
-                "最终预览",
-                FieldValue::readonly_text(&domain::merge_tag(body, &state.selected), true),
-            ),
-            Field::new(
-                "help",
-                "使用说明",
-                FieldValue::label(
-                    "只分析 Commit 面板勾选的变更。标签由你选择；生成后检查消息，再在 Commit 面板提交。API Key 在插件设置中管理。",
-                ),
-            ),
-        ];
-        let status = self
-            .statuses
-            .get(&key)
-            .map(String::as_str)
-            .unwrap_or("准备就绪：选择生成方式和迭代标签");
-        let mut v = View::new(Body::Form(fields)).status(status);
-        for (id, label, icon, enabled) in [
-            ("generate", "生成并填入", "run", !busy),
-            ("regenerate", "重新生成", "refresh", !busy),
-            ("cancel", "取消", "stop", busy),
-            ("apply", "填入", "check", !busy && !state.body.is_empty()),
-            ("copy", "复制", "copy", !busy && !state.body.is_empty()),
-            ("add", "新增标签", "add", !busy),
-            ("detect", "从分支识别", "branch", !busy),
-            (
-                "delete",
-                "删除标签",
-                "remove",
-                !busy && !state.selected.is_empty(),
-            ),
-            (
-                "clear",
-                "清空标签",
-                "clear",
-                !busy && !state.tags.is_empty(),
-            ),
-            ("settings", "设置", "settings", !busy),
-        ] {
-            v = v.button(Button::new(id, label).icon(icon).enabled(enabled));
-        }
-        Ok(v)
+        self.send_snapshot(ctx, None, None)?;
+        Ok(View::new(Body::Html(ui::document(&key))))
     }
     fn handle(&mut self, _view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
         match event {
+            ViewEvent::Message(text) => {
+                let request = ui::parse(&text)?;
+                let (_, key) = project_key(ctx)?;
+                if request.project != key {
+                    return Err("项目已切换，请重新打开插件面板".into());
+                }
+                let result = self.frame_event(request.event, ctx);
+                let error = result.err().map(|e| e.to_string());
+                if let Err(refresh_error) =
+                    self.send_snapshot(ctx, Some((request.id, &request.client)), error.clone())
+                {
+                    // Even a failed storage/VCS read must settle this frame's request.
+                    let error = error.unwrap_or_else(|| {
+                        format!("操作已处理，但界面刷新失败：{refresh_error}。请检查结果后重试")
+                    });
+                    host::post_view_message(VIEW, &serde_json::json!({
+                        "project": key, "client": request.client, "id": request.id, "error": error
+                    }).to_string())?;
+                }
+                Ok(())
+            }
             ViewEvent::Button(id) => self.action(&id, ctx),
             ViewEvent::Field(field, value) => {
                 let (_, key) = project_key(ctx)?;
@@ -557,7 +561,9 @@ impl Views for GitCommitTool {
                         }
                     }
                     "body" if value.len() <= domain::MAX_MESSAGE => {
-                        state.body = domain::strip_tags(&value).to_owned();
+                        // Preserve the editing buffer, including trailing spaces/newlines.
+                        // Only preview, copy and filling normalize the final message.
+                        state.body = value;
                         state.request_hash.clear();
                     }
                     _ => return Err("无效字段内容".into()),

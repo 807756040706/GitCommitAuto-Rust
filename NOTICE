@@ -1,7 +1,7 @@
 Git Commit Tool for OpenIDEA
 Copyright 2026 zhanghl. MIT licensed.
 
-Business rules and prompt text adapted from the author's Kotlin GitCommitTool.
+Business rules, UI design, original icon artwork and prompt text adapted from the author's Kotlin GitCommitTool.
 
 Includes code from the OpenIDEA Rust plugin SDK v0.1.58, plugin API 1.21.0.
 Source: https://github.com/l0ng-ai/openidea/tree/v0.1.58/sdk/rust/openidea-plugin

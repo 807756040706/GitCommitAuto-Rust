@@ -1,6 +1,149 @@
 use super::*;
 use openidea_plugin::{CommitChange, HttpResponse, mock::MockHost};
 
+fn frame(p: &mut GitCommitTool, h: &MockHost, event: serde_json::Value) -> serde_json::Value {
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    let request =
+        serde_json::json!({ "id": 1, "client": "test-frame", "project": key, "event": event });
+    p.handle(
+        VIEW,
+        ViewEvent::Message(request.to_string()),
+        &h.invocation(),
+    )
+    .unwrap();
+    serde_json::from_str(&h.view_messages().last().unwrap().1).unwrap()
+}
+
+#[test]
+fn frame_edits_and_adds_tags_then_uses_existing_draft_protection() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    p.generate(&h.invocation(), false).unwrap();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.tick(&key).unwrap();
+    let added = frame(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"addTag","value":"UI 验收"}),
+    );
+    assert!(added["error"].is_null());
+    assert_eq!(added["state"]["selected"], "UI 验收");
+    let edited = frame(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"field","field":"body","value":"[不可信] docs: update UI"}),
+    );
+    assert_eq!(edited["state"]["preview"], "[UI 验收] docs: update UI");
+    h.edit_commit_message("用户的新草稿");
+    let applied = frame(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"action","action":"apply"}),
+    );
+    assert!(applied["error"].as_str().unwrap().contains("未覆盖"));
+    assert_eq!(h.commit_draft().unwrap().message, "用户的新草稿");
+}
+
+#[test]
+fn frame_rejects_cross_project_and_unknown_messages() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    let request = serde_json::json!({"project":"previous-project","client":"test-frame","id":1,"event":{"type":"addTag","value":"wrong"}});
+    assert!(
+        p.handle(
+            VIEW,
+            ViewEvent::Message(request.to_string()),
+            &h.invocation()
+        )
+        .is_err()
+    );
+    assert!(
+        ui::parse(r#"{"project":"x","client":"test-frame","id":1,"event":{"type":"shell","command":"cmd"}}"#).is_err()
+    );
+    let result = frame(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"action","action":"arbitrary"}),
+    );
+    assert!(result["error"].as_str().unwrap().contains("无效"));
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    assert_eq!(load(&key).unwrap().tags, ["本次迭代"]);
+}
+
+#[test]
+fn frame_busy_guard_and_cancel_are_enforced_in_rust() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    p.generate(&h.invocation(), false).unwrap();
+    let result = frame(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"field","field":"body","value":"overwrite"}),
+    );
+    assert!(result["state"]["busy"].as_bool().unwrap());
+    assert!(result["error"].as_str().unwrap().contains("生成期间"));
+    let result = frame(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"action","action":"cancel"}),
+    );
+    assert_eq!(result["state"]["busy"], false);
+    assert!(h.commit_draft().unwrap().message.is_empty());
+}
+
+#[test]
+fn frame_never_interpolates_generated_text_as_markup() {
+    let h = setup();
+    let ctx = h.invocation();
+    let (_, key) = project_key(&ctx).unwrap();
+    let mut state = load(&key).unwrap();
+    state.body = "</script><script>attack()</script>".into();
+    state.add_tag("<img src=x onerror=attack()>").unwrap();
+    save(&key, &state).unwrap();
+    let mut p = GitCommitTool::default();
+    let view = p.render(VIEW, None, &ctx).unwrap();
+    let Body::Html(html) = view.body else {
+        panic!("expected HTML")
+    };
+    assert!(!html.contains("attack()"));
+    let data: serde_json::Value =
+        serde_json::from_str(&h.view_messages().last().unwrap().1).unwrap();
+    assert_eq!(data["state"]["body"], state.body);
+    assert_eq!(data["state"]["selected"], state.selected);
+}
+
+#[test]
+fn frame_keeps_editing_whitespace_and_echoes_only_the_request_client() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    let result = frame(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"field","field":"body","value":"feat: \n\n"}),
+    );
+    assert_eq!(result["client"], "test-frame");
+    assert_eq!(result["state"]["body"], "feat: \n\n");
+    assert_eq!(result["state"]["preview"], "[本次迭代] feat:");
+}
+
+#[test]
+fn failed_snapshot_still_sends_a_correlated_error_reply() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    frame(&mut p, &h, serde_json::json!({"type":"ready"}));
+    host::storage::set(&key, "invalid state").unwrap();
+    let reply = frame(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"action","action":"copy"}),
+    );
+    assert_eq!(reply["id"], 1);
+    assert_eq!(reply["client"], "test-frame");
+    assert!(reply["error"].as_str().is_some_and(|e| !e.is_empty()));
+    assert!(reply.get("state").is_none());
+}
+
 fn setup() -> MockHost {
     let h = MockHost::install().with_capabilities(&[
         "project.read",

@@ -1,0 +1,221 @@
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0 !important; font-size: 12px; background: var(--openidea-bg); }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button, select, input[type=text] { border: 1px solid var(--openidea-border); border-radius: 3px; background: var(--openidea-bg-elevated); min-height: 26px; }
+  button { padding: 3px 9px; cursor: pointer; white-space: nowrap; transition: transform 100ms ease-out; }
+  button:hover:not(:disabled) { background: var(--openidea-bg-hover); }
+  button:active:not(:disabled) { transform: scale(.97); }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 2px solid var(--openidea-focus-ring, var(--openidea-accent)); outline-offset: 1px; }
+  input[type=radio] { accent-color: var(--openidea-accent); flex-shrink: 0; }
+  input[type=text] { padding: 3px 7px; min-width: 0; background: var(--openidea-bg-input); }
+  #panel { min-height: 580px; height: 100%; display: flex; flex-direction: column; padding: 4px 8px 8px; gap: 8px; }
+  .branch { display: flex; align-items: center; gap: 6px; min-height: 24px; }
+  .muted, .hint { color: var(--openidea-fg-muted); }
+  #branch { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .settings { border: 0; padding: 2px 5px; background: transparent; }
+  .provider { display: flex; align-items: center; gap: 8px; }
+  #backend { flex: 1; min-width: 0; padding: 2px 5px; }
+  .sections { display: grid; grid-template-rows: minmax(142px,.9fr) 5px minmax(150px,1.2fr) 5px minmax(145px,1fr); flex: 1; min-height: 447px; }
+  fieldset { margin: 0; padding: 6px 7px 7px; min-width: 0; min-height: 0; border: 1px solid var(--openidea-border); display: flex; flex-direction: column; gap: 7px; }
+  legend { padding: 0 5px; }
+  .splitter { cursor: row-resize; touch-action: none; border-radius: 2px; }
+  .splitter:hover, .splitter:focus-visible { background: var(--openidea-accent); opacity: .6; }
+  .row { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+  .row .spacer { flex: 1; }
+  .tag-tools { justify-content: flex-end; }
+  .tag-tools button { border: 0; background: transparent; padding: 0 3px; min-height: 20px; font-size: 11px; color: var(--openidea-fg-muted); }
+  #tags { flex: 1; min-height: 34px; overflow: auto; }
+  .tag { display: flex; align-items: flex-start; gap: 6px; padding: 4px; border-radius: 3px; cursor: pointer; overflow-wrap: anywhere; }
+  .tag:hover { background: var(--openidea-bg-hover); }
+  .tag:has(input:checked) { background: var(--openidea-bg-selected); }
+  .tag input { margin: 2px 0 0; }
+  .add-row { display: flex; gap: 5px; }
+  #new-tag { flex: 1; width: 0; }
+  textarea { display: block; width: 100%; flex: 1; min-height: 48px; resize: none; padding: 7px; border: 1px solid var(--openidea-border); border-radius: 2px; background: var(--openidea-bg-input); line-height: 1.55; overflow-wrap: anywhere; font-family: var(--openidea-font-mono, monospace); font-size: 12px; }
+  #preview { background: transparent; }
+  .primary { background: var(--openidea-accent); color: var(--openidea-fg-on-accent); border-color: transparent; }
+  .primary:hover:not(:disabled) { background: var(--openidea-accent); filter: brightness(1.1); }
+  .generate { display: inline-flex; align-items: center; gap: 5px; }
+  .generate img { width: 18px; height: 18px; }
+  .hint { font-size: 11px; line-height: 1.5; margin: 0; }
+  #status { border-top: 1px solid var(--openidea-border); padding-top: 7px; min-height: 25px; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+  #status.error { color: var(--openidea-danger); }
+  [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) { button { transition: none; } button:active:not(:disabled) { transform: none; } }
+</style>
+<main id="panel" aria-label="Git Commit Tool">
+  <div class="branch"><span class="muted">当前分支：</span><strong id="branch">—</strong><button class="settings" data-action="settings" title="插件设置" aria-label="插件设置">⚙</button></div>
+  <div class="provider"><label for="backend" class="muted">生成方式</label><select id="backend"><option value="codex">Codex · 本机登录</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="qwen">通义千问</option><option value="custom">自定义 API</option></select></div>
+  <div class="sections" id="sections">
+    <fieldset><legend>标签</legend>
+      <div class="row tag-tools"><button data-action="detect">从分支识别</button><button data-action="delete">删除选中</button><button data-action="clear">清空全部</button></div>
+      <div id="tags" role="radiogroup" aria-label="迭代标签"></div>
+      <form id="add-form" class="add-row"><input id="new-tag" type="text" placeholder="输入标签名称..." aria-label="标签名称" autocomplete="off"><button id="add" type="submit">添加</button></form>
+    </fieldset>
+    <div class="splitter" role="separator" aria-orientation="horizontal" aria-label="调整标签区域高度" tabindex="0" data-split="0"></div>
+    <fieldset><legend>不拼接标签</legend>
+      <div class="row"><button class="generate" data-action="generate" title="分析勾选变更，生成后填入 Commit 面板"><img src="__AI_ICON__" alt="">生成 Commit 信息</button><button data-action="regenerate" title="忽略缓存，重新生成" aria-label="重新生成">↻</button><button data-action="cancel" hidden>取消生成</button><span class="spacer"></span><button data-action="copy-body">复制正文</button></div>
+      <textarea id="body" aria-label="不拼接标签的提交信息" placeholder="生成后可在这里编辑提交信息" spellcheck="false"></textarea>
+    </fieldset>
+    <div class="splitter" role="separator" aria-orientation="horizontal" aria-label="调整预览区域高度" tabindex="0" data-split="1"></div>
+    <fieldset><legend>拼接标签</legend>
+      <textarea id="preview" aria-label="拼接标签的最终预览" placeholder="[标签] 提交信息" readonly></textarea>
+      <div class="row"><span class="spacer"></span><button data-action="copy">复制</button><button data-action="apply" class="primary">填入提交信息</button></div>
+    </fieldset>
+  </div>
+  <p class="hint">仅分析 Commit 面板勾选的变更。检查消息后，在 Commit 面板提交。</p>
+  <div id="status" role="status" aria-live="polite">正在加载…</div><button id="reconnect" hidden>重新连接面板</button>
+</main>
+<script>
+(() => {
+  'use strict';
+  const project = '__PROJECT_KEY__';
+  const client = [...crypto.getRandomValues(new Uint32Array(4))].join('-');
+  const $ = id => document.getElementById(id);
+  let state, epoch, serial = 0, nextId = 0, working = false, freezeEditor = false, dirty = false, editRevision = 0, saveTimer;
+  let tagSignature = '', lastError = '';
+  const retiredEpochs = new Set();
+  const pending = new Map();
+  function request(event) {
+    if (typeof event.value === 'string' && new TextEncoder().encode(event.value).length > 32768) {
+      return Promise.reject(new Error('内容超过 32 KiB，请缩短后重试；标签最多 50 个字符'));
+    }
+    return new Promise((resolve, reject) => {
+      const id = ++nextId;
+      const timer = setTimeout(() => {
+        pending.delete(id); $('reconnect').hidden = false;
+        reject(new Error('未收到宿主回复，操作结果未知。请重新连接并检查结果；不会自动重试操作。'));
+      }, 60000);
+      pending.set(id, { resolve, reject, timer });
+      try { openidea.postMessage(JSON.stringify({ project, client, id, event })); }
+      catch (e) { clearTimeout(timer); pending.delete(id); reject(e); }
+    });
+  }
+  function preview() {
+    let body = $('body').value.trim();
+    while (/^\[[^\]\n]*\]/.test(body)) body = body.replace(/^\[[^\]\n]*\]\s*/, '');
+    $('preview').value = body && state?.selected ? `[${state.selected}] ${body}` : body;
+  }
+  function controls() {
+    const locked = !state || working || state.busy;
+    for (const el of document.querySelectorAll('button, select, #new-tag, input[type=radio]')) el.disabled = locked;
+    $('body').readOnly = !state || state.busy || (working && freezeEditor);
+    $('reconnect').disabled = working;
+    if (!state) {
+      $('status').textContent = lastError || '正在加载…';
+      $('status').classList.toggle('error', !!lastError);
+      $('reconnect').hidden = !lastError;
+      return;
+    }
+    for (const el of document.querySelectorAll('[data-action]')) {
+      const a = el.dataset.action;
+      if (a === 'cancel') { el.hidden = !state.busy; el.disabled = working || !state.busy; }
+      if (a === 'generate' || a === 'regenerate') el.hidden = state.busy;
+      if (['copy', 'copy-body', 'apply'].includes(a)) el.disabled = locked || !($('body').value.trim());
+      if (a === 'delete') el.disabled = locked || !state.selected;
+      if (a === 'clear') el.disabled = locked || !state.tags.length;
+    }
+    $('status').textContent = lastError || (dirty ? '正文尚未保存' : state.status);
+    $('status').classList.toggle('error', !!lastError);
+  }
+  function update(s) {
+    state = s;
+    $('branch').textContent = s.branch;
+    $('branch').title = s.branch;
+    $('backend').value = s.backend;
+    const signature = JSON.stringify(s.tags);
+    if (signature !== tagSignature) {
+      tagSignature = signature;
+      $('tags').replaceChildren();
+      for (const tag of ['', ...s.tags]) {
+        const label = document.createElement('label'); label.className = 'tag';
+        const radio = document.createElement('input'); radio.type = 'radio'; radio.name = 'tag'; radio.value = tag;
+        radio.addEventListener('change', () => transact(async () => {
+          await flushBody();
+          await request({type:'field', field:'tag', value:tag || '（不添加标签）'});
+        }));
+        const text = document.createElement('span'); text.textContent = tag || '（不添加标签）';
+        label.append(radio, text); $('tags').append(label);
+      }
+    }
+    for (const radio of $('tags').querySelectorAll('input')) radio.checked = radio.value === s.selected;
+    // A slow response must never overwrite text typed after its request.
+    if (!dirty && $('body').value !== s.body) $('body').value = s.body;
+    if (dirty) preview(); else $('preview').value = s.preview;
+    controls();
+  }
+  openidea.onMessage(text => {
+    let message; try { message = JSON.parse(text); } catch { return; }
+    if (message.project !== project) return;
+    if (message.state) {
+      if (message.epoch !== epoch && !retiredEpochs.has(message.epoch)) {
+        if (epoch !== undefined) retiredEpochs.add(epoch);
+        epoch = message.epoch; serial = 0;
+      }
+      if (message.epoch !== epoch) return;
+      if (message.serial > serial) { serial = message.serial; update(message.state); }
+    }
+    if (message.client !== client) return;
+    const waiter = pending.get(message.id);
+    if (waiter) { clearTimeout(waiter.timer); pending.delete(message.id); message.error ? waiter.reject(new Error(message.error)) : waiter.resolve(message); }
+  });
+  async function flushBody() {
+    clearTimeout(saveTimer);
+    while (dirty) {
+      const revision = editRevision;
+      await request({type:'field', field:'body', value:$('body').value});
+      if (revision === editRevision) { dirty = false; update(state); }
+    }
+  }
+  async function transact(work, freeze = true) {
+    if (working) return;
+    working = true; freezeEditor = freeze; lastError = ''; controls();
+    try { await work(); } catch (e) { lastError = e.message; }
+    finally { working = false; if (state) update(state); else controls(); }
+  }
+  $('body').addEventListener('input', () => {
+    dirty = true; editRevision++; preview(); controls(); clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => { if (!working) transact(flushBody, false); }, 300);
+  });
+  $('backend').addEventListener('change', () => {
+    const value = $('backend').value;
+    transact(async () => { await flushBody(); await request({type:'field', field:'backend', value}); });
+  });
+  $('add-form').addEventListener('submit', e => {
+    e.preventDefault(); const value = $('new-tag').value;
+    transact(async () => { await flushBody(); await request({type:'addTag', value}); $('new-tag').value = ''; });
+  });
+  $('reconnect').addEventListener('click', () => transact(async () => {
+    await request({type:'ready'}); $('reconnect').hidden = true;
+  }));
+  for (const button of document.querySelectorAll('[data-action]')) button.addEventListener('click', () => transact(async () => {
+    if (button.dataset.action !== 'cancel') await flushBody();
+    await request({type:'action', action:button.dataset.action});
+  }));
+  const sections = $('sections');
+  function resize(index, delta, heights) {
+    const min = [142,150,145], total = heights[index] + heights[index+1];
+    heights[index] = Math.max(min[index], Math.min(total-min[index+1], heights[index]+delta));
+    heights[index+1] = total-heights[index];
+    sections.style.gridTemplateRows = `${heights[0]}fr 5px ${heights[1]}fr 5px ${heights[2]}fr`;
+  }
+  for (const splitter of document.querySelectorAll('.splitter')) {
+    const heights = () => [...sections.querySelectorAll('fieldset')].map(el => el.getBoundingClientRect().height);
+    const index = Number(splitter.dataset.split);
+    splitter.addEventListener('keydown', e => { if (['ArrowUp','ArrowDown'].includes(e.key)) { e.preventDefault(); resize(index, e.key === 'ArrowUp' ? -10 : 10, heights()); } });
+    splitter.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault(); splitter.setPointerCapture(e.pointerId);
+      const y = e.clientY, initial = heights();
+      const move = ev => resize(index, ev.clientY-y, [...initial]);
+      const end = () => { splitter.removeEventListener('pointermove', move); splitter.removeEventListener('lostpointercapture', end); };
+      splitter.addEventListener('pointermove', move); splitter.addEventListener('lostpointercapture', end);
+    });
+  }
+  controls();
+  transact(() => request({type:'ready'}));
+})();
+</script>

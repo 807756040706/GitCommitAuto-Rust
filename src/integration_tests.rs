@@ -1,6 +1,203 @@
 use super::*;
 use openidea_plugin::{CommitChange, HttpResponse, mock::MockHost};
 
+fn settings(p: &mut GitCommitTool, h: &MockHost, event: serde_json::Value) -> serde_json::Value {
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    let request = serde_json::json!({"id":7,"client":"settings-test","project":key,"event":event});
+    p.handle(
+        preferences::VIEW,
+        ViewEvent::Message(request.to_string()),
+        &h.invocation(),
+    )
+    .unwrap();
+    serde_json::from_str(&h.view_messages().last().unwrap().1).unwrap()
+}
+
+#[test]
+fn independent_settings_preserve_legacy_values_and_apply_to_generation() {
+    let h = setup();
+    h.set_setting("language", r#""en""#);
+    let mut p = GitCommitTool::default();
+    let initial = settings(&mut p, &h, serde_json::json!({"type":"ready"}));
+    assert_eq!(initial["data"]["preferences"]["language"], "en");
+    let mut values = initial["data"]["preferences"].clone();
+    values["language"] = "zh".into();
+    values["codexModel"] = "test-model".into();
+    values["useCustomPrompt"] = true.into();
+    values["customPrompt"] = "第一行\n第二行".into();
+    let saved = settings(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"save","revision":initial["data"]["revision"],"preferences":values}),
+    );
+    assert!(saved.get("error").is_none(), "{saved}");
+    let config = configuration("codex", &h.invocation()).unwrap();
+    assert_eq!(
+        (
+            config.model.as_str(),
+            config.language.as_str(),
+            config.prompt.as_str()
+        ),
+        ("test-model", "zh", "第一行\n第二行")
+    );
+    let stale = settings(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"save","revision":initial["data"]["revision"],"preferences":values}),
+    );
+    assert!(stale["error"].as_str().unwrap().contains("其他窗口"));
+    h.set_project_root(Some("/another-project"));
+    assert_eq!(configuration("codex", &h.invocation()).unwrap().model, "");
+}
+
+#[test]
+fn settings_secrets_never_enter_storage_or_replies() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    let result = settings(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"secret","backend":"openai","value":"new-secret-for-testing"}),
+    );
+    assert!(result.get("error").is_none(), "{result}");
+    assert!(result["data"]["secrets"]["openai"].as_bool().unwrap());
+    assert!(
+        h.storage()
+            .values()
+            .all(|s| !s.contains("new-secret-for-testing"))
+    );
+    assert!(
+        h.view_messages()
+            .iter()
+            .all(|(_, s)| !s.contains("new-secret-for-testing"))
+    );
+    let invalid = settings(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"secret","backend":"other-secret","value":"no"}),
+    );
+    assert!(invalid.get("error").is_some());
+}
+
+#[test]
+fn connection_test_uses_test_text_and_never_fills_commit_draft() {
+    let h = setup();
+    h.on_fetch(|req| {
+        let body = String::from_utf8(req.body.clone().unwrap()).unwrap();
+        assert!(body.contains("Reply OK"));
+        assert!(!body.contains("chosen change"));
+        Ok(HttpResponse {
+            status: 200,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: br#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#.to_vec(),
+        })
+    });
+    let mut p = GitCommitTool::default();
+    let reply = settings(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"test","backend":"openai"}),
+    );
+    assert_eq!(reply["data"]["testing"], true);
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.tick_settings_test(&key);
+    assert!(p.settings_tests.is_empty());
+    assert!(h.view_messages().last().unwrap().1.contains("连接成功"));
+    assert!(h.commit_draft().unwrap().message.is_empty());
+}
+
+#[test]
+fn settings_test_holds_task_locks_configuration_and_broadcasts_cancellation() {
+    let h = setup();
+    h.on_fetch(|_| {
+        Ok(HttpResponse {
+            status: 200,
+            headers: vec![],
+            body: br#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#.to_vec(),
+        })
+    });
+    let mut p = GitCommitTool::default();
+    let ready = settings(&mut p, &h, serde_json::json!({"type":"ready"}));
+    let started = settings(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"test","backend":"openai"}),
+    );
+    assert_eq!(started["data"]["testing"], true);
+    assert!(!h.tasks().last().unwrap().ended);
+    let rejected = settings(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"save","revision":ready["data"]["revision"],"preferences":ready["data"]["preferences"]}),
+    );
+    assert!(rejected["error"].as_str().unwrap().contains("连接测试"));
+    h.cancel_tasks();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.tick_settings_test(&key);
+    let broadcast: serde_json::Value =
+        serde_json::from_str(&h.view_messages().last().unwrap().1).unwrap();
+    assert_eq!(broadcast["project"], key);
+    assert_eq!(broadcast["testing"], false);
+    assert!(broadcast.get("client").is_none());
+    assert!(broadcast["testStatus"].as_str().unwrap().contains("openai"));
+    assert!(broadcast["testStatus"].as_str().unwrap().contains("取消"));
+    assert!(h.tasks().last().unwrap().ended);
+    assert!(p.settings_tests.is_empty());
+}
+
+#[test]
+fn closing_settings_notifies_all_project_frames_and_preserves_draft() {
+    let h = setup();
+    h.on_fetch(|_| {
+        Ok(HttpResponse {
+            status: 200,
+            headers: vec![],
+            body: br#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#.to_vec(),
+        })
+    });
+    let mut p = GitCommitTool::default();
+    settings(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"test","backend":"openai"}),
+    );
+    p.handle(
+        preferences::VIEW,
+        ViewEvent::Other {
+            kind: "closed".into(),
+            data: "{}".into(),
+        },
+        &h.invocation(),
+    )
+    .unwrap();
+    assert!(p.settings_tests.is_empty());
+    let broadcast: serde_json::Value =
+        serde_json::from_str(&h.view_messages().last().unwrap().1).unwrap();
+    assert_eq!(broadcast["testing"], false);
+    assert!(broadcast.get("client").is_none());
+    assert!(h.commit_draft().unwrap().message.is_empty());
+}
+
+#[test]
+fn settings_reject_stale_projects_and_invalid_endpoints_without_reset() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    let initial = settings(&mut p, &h, serde_json::json!({"type":"ready"}));
+    let mut values = initial["data"]["preferences"].clone();
+    values["profiles"]["custom"]["endpoint"] = "http://example.com/v1/chat/completions".into();
+    let reply = settings(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"save","revision":initial["data"]["revision"],"preferences":values}),
+    );
+    assert!(reply.get("error").is_some());
+    assert!(!h.storage().keys().any(|k| k.starts_with("preferences-")));
+    let text=serde_json::json!({"id":1,"client":"x","project":"wrong-project","event":{"type":"secret","backend":"openai","value":"must-not-be-saved"}}).to_string();
+    p.handle(preferences::VIEW, ViewEvent::Message(text), &h.invocation())
+        .unwrap();
+    assert!(h.view_messages().last().unwrap().1.contains("项目已切换"));
+}
+
 fn frame(p: &mut GitCommitTool, h: &MockHost, event: serde_json::Value) -> serde_json::Value {
     let (_, key) = project_key(&h.invocation()).unwrap();
     let request =

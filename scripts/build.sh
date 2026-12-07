@@ -10,4 +10,5 @@ fi
 mkdir -p dist
 cp target/wasm32-wasip2/release/git_commit_tool.wasm dist/plugin.wasm
 "$cargo_bin" run --locked --example validate_component -- dist/plugin.wasm
+python3 -m unittest discover -s tests -p 'test_*.py'
 python3 scripts/package.py

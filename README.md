@@ -9,7 +9,7 @@
 - **精确变更范围**：使用 OpenIDEA `pending_commit`，包含 Commit 面板勾选的文件和局部变更，不读取未勾选的完整仓库差异。勾选的新增文件也包含在内。
 - **预览和草稿保护**：支持编辑正文、复制和填入。生成期间消息、勾选内容或 Amend 改变时保留结果，不覆盖现有草稿。标签切换仅同步插件仍拥有的消息。
 - **流式 API / Codex 结果预览**：兼容 API 按 SSE 显示内容，Codex 在 CLI 发出已完成的消息时显示；不会将推理内容作为提交消息。支持取消和 180 秒超时。
-- **中英文生成和自定义提示词**：原插件的提示词保留在 `prompts/`。工具窗口复用 IDEA 版的“当前分支 → 标签列表 → 不拼接标签 → 拼接标签”布局和原版图标，支持拖动或用方向键调整分区大小，跟随宿主主题。设置和权限使用宿主原生界面。
+- **中英文生成和自定义提示词**：原插件的提示词保留在 `prompts/`。工具窗口复用 IDEA 版的“当前分支 → 标签列表 → 不拼接标签 → 拼接标签”布局和原版图标，支持拖动或用方向键调整分区大小，跟随宿主主题。独立设置窗口沿用 IDEA 的 API 配置、功能设置、提示词设置分组；权限使用宿主原生界面。
 - **可选自动生成**：默认关闭。启用并授予 `events.input` 后，用户执行 `vcs.commit` / `toolwindow.commit` 动作时，若消息为空且有勾选变更则生成；每个项目当前插件实例内 60 秒冷却。并非所有宿主打开面板的路径都会发出这两个动作，其他路径使用生成按钮。
 
 插件只生成和填写消息，不执行 Git commit/push，也不更改暂存区。实际提交和提交后消息清理由 OpenIDEA 管理。
@@ -32,7 +32,7 @@ bash scripts/build.sh
 输出：
 
 - `dist/plugin.wasm`
-- `dist/zhanghl.git-commit-tool-0.1.1.oiplugin`
+- `dist/zhanghl.git-commit-tool-0.1.2.oiplugin`
 - 同名 `.sha256` 校验文件
 
 SDK 源码固定为 OpenIDEA v0.1.58（API 1.21.0），在 `vendor/openidea-plugin` 中保留，`UPSTREAM.json` 记录上游 Git blob 哈希；打包时校验其完整性。打包脚本按白名单收集文件，验证 WASM 组件和清单引用；不冒充官方 `openidea-plugin check`。
@@ -56,7 +56,9 @@ OpenIDEA 的登录 shell PATH 需能找到 `codex`，并已登录。无需拷贝
 
 ## API 配置
 
-在 **Settings → Plugins → Git Commit Tool** 中填写对应槽位的完整 Chat Completions Endpoint 和模型，设置对应 API Key。API Key 由 OpenIDEA secrets 保存在系统密钥链；普通设置和项目状态不保存密钥。
+点击 **Git Commit Tool 面板右上角的设置按钮**，打开独立设置窗口。选择配置，填写完整 Chat Completions Endpoint、模型并保存。API Key 使用旁边的“保存密钥”单独保存；“保存并测试连接”只发送测试文本，不读取差异或改写提交草稿。
+
+普通配置按当前项目保存，首次沿用 **Settings → Plugins → Git Commit Tool** 的已有配置；独立窗口保存后优先使用该项目配置。原生设置页保留为兼容来源。密钥为本机项目共用，保存或移除立即生效，取消窗口不会撤销密钥操作。API Key 由 OpenIDEA secrets 保存在系统密钥链；普通设置和项目状态不保存密钥。
 
 默认地址和模型沿用原插件预设，可在设置中修改。只接受 HTTPS 或本机 HTTP，地址不能包含账号密码、查询串、URL 片段。自定义 HTTP 仅允许 `localhost`、`127.0.0.1`、`[::1]`。
 

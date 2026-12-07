@@ -33,7 +33,7 @@
     "customPrompt": {
       "type": "string",
       "title": "自定义系统提示词",
-      "format": "multiline",
+      "multiline": true,
       "default": ""
     },
     "openaiEndpoint": {

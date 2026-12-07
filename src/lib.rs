@@ -1,4 +1,5 @@
 mod domain;
+mod preferences;
 mod providers;
 mod ui;
 
@@ -27,6 +28,13 @@ struct Running {
     task: host::Task,
 }
 
+struct SettingsTest {
+    backend: String,
+    task: host::Task,
+    transport: Transport,
+    started: Instant,
+}
+
 #[derive(Default)]
 pub struct GitCommitTool {
     running: HashMap<String, Running>,
@@ -35,6 +43,7 @@ pub struct GitCommitTool {
     auto_pending: HashSet<String>,
     ui_serial: u64,
     ui_epoch: Option<String>,
+    settings_tests: HashMap<String, SettingsTest>,
 }
 
 fn project_key(ctx: &Invocation) -> Result<(host::Project, String), Error> {
@@ -54,30 +63,172 @@ fn save(key: &str, state: &ProjectState) -> Result<(), Error> {
     host::storage::set(key, &json)
 }
 
-fn configuration(backend: &str) -> Config {
-    let default = match backend {
-        "openai" => ("https://api.openai.com/v1/chat/completions", "gpt-4o-mini"),
-        "deepseek" => (
-            "https://api.deepseek.com/v1/chat/completions",
-            "deepseek-chat",
-        ),
-        "qwen" => (
-            "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
-            "qwen-plus",
-        ),
-        _ => ("", ""),
-    };
-    Config {
-        language: host::setting_string("language").unwrap_or_else(|| "zh".into()),
-        model: host::setting_string(&format!("{backend}Model")).unwrap_or_else(|| default.1.into()),
-        endpoint: host::setting_string(&format!("{backend}Endpoint"))
-            .unwrap_or_else(|| default.0.into()),
-        prompt: if host::setting_bool("useCustomPrompt").unwrap_or(false) {
-            host::setting_string("customPrompt").unwrap_or_default()
+fn configuration(backend: &str, ctx: &Invocation) -> Result<Config, Error> {
+    let (_, key) = project_key(ctx)?;
+    preferences::load(&key)?.config(backend)
+}
+fn auto_generate(ctx: &Invocation) -> bool {
+    project_key(ctx)
+        .and_then(|(_, key)| preferences::load(&key))
+        .is_ok_and(|p| p.auto_generate)
+}
+
+impl GitCommitTool {
+    fn handle_settings(&mut self, text: &str, ctx: &Invocation) -> Result<(), Error> {
+        use preferences::SettingsEvent;
+        let request = preferences::parse(text)?;
+        let result = (|| -> Result<serde_json::Value, Error> {
+            let (project, key) = project_key(ctx)?;
+            if !matches!(request.event, SettingsEvent::Ready)
+                && request.project.as_deref() != Some(&key)
+            {
+                return Err("项目已切换，请重新打开设置".into());
+            }
+            let mut status = "设置已载入".to_string();
+            match request.event {
+                SettingsEvent::Ready => {}
+                SettingsEvent::Save {
+                    revision,
+                    preferences,
+                } => {
+                    if self.settings_tests.contains_key(&key) {
+                        return Err("请先完成或取消当前项目连接测试，再修改配置".into());
+                    }
+                    preferences::save(&key, &revision, &preferences)?;
+                    status = "已保存当前项目设置".into();
+                    if preferences.auto_generate {
+                        if host::subscribe(EventKind::ActionPerformed).is_err() {
+                            status.push_str("；自动生成需要在权限管理中允许 events.input");
+                        }
+                    } else {
+                        self.auto_pending.remove(&key);
+                        host::cancel_schedule(&format!("auto-{key}"));
+                    }
+                }
+                SettingsEvent::Secret { backend, value } => {
+                    let name = preferences::secret_name(&backend)?;
+                    if value.trim().is_empty()
+                        || value.len() > 8192
+                        || value.chars().any(char::is_control)
+                    {
+                        return Err("请输入有效的 API Key（不能包含换行）".into());
+                    }
+                    host::secret_set(&name, value.trim()).map_err(|_| {
+                        Error::Invalid("密钥未保存，请检查 secrets 权限和系统钥匙串".into())
+                    })?;
+                    status = "密钥已单独保存，其他项目也可使用".into();
+                }
+                SettingsEvent::DeleteSecret { backend } => {
+                    let name = preferences::secret_name(&backend)?;
+                    if host::confirm("移除 API Key", "此密钥由本机项目共用，确定移除？")?
+                    {
+                        host::secret_delete(&name)
+                            .map_err(|_| Error::Invalid("密钥移除失败，请检查权限".into()))?;
+                        status = "密钥已移除".into();
+                    } else {
+                        status = "已取消移除密钥".into();
+                    }
+                }
+                SettingsEvent::Test { backend } => {
+                    if !BACKENDS.contains(&backend.as_str()) {
+                        return Err("未知生成方式".into());
+                    }
+                    if self.settings_tests.contains_key(&key) {
+                        return Err("本项目已有连接测试，请先取消或等待完成".into());
+                    }
+                    let config = preferences::load(&key)?.config(&backend)?;
+                    let task = host::begin_task("Git Commit Tool：测试连接", true);
+                    let transport = Transport::start(
+                        &backend,
+                        &config,
+                        "You are testing a connection. Reply only OK.",
+                        "Reply OK. No project files are needed.",
+                        &project,
+                    )?;
+                    self.settings_tests.insert(
+                        key.clone(),
+                        SettingsTest {
+                            backend: backend.clone(),
+                            task,
+                            transport,
+                            started: Instant::now(),
+                        },
+                    );
+                    if let Err(error) = host::schedule(&format!("settings-test-{key}"), 250) {
+                        self.cancel_settings_test(&key);
+                        return Err(error);
+                    }
+                    status = format!("正在测试 {backend} 连接，仅发送测试文本");
+                    self.settings_test_status(&key, true, &status);
+                }
+                SettingsEvent::CancelTest => {
+                    self.cancel_settings_test(&key);
+                    status = "已取消连接测试".into();
+                }
+                SettingsEvent::Permissions => {
+                    host::open_permissions()?;
+                }
+            }
+            let preferences = preferences::load(&key)?;
+            let secrets: HashMap<_, _> = BACKENDS[1..]
+                .iter()
+                .map(|id| (*id, host::secret_is_set(&format!("api-{id}"))))
+                .collect();
+            Ok(
+                serde_json::json!({"project":key, "preferences":preferences, "revision":preferences.revision()?,
+                "secrets":secrets, "status":status, "testing":self.settings_tests.contains_key(&key)}),
+            )
+        })();
+        // Error replies are independent of a successful settings/storage snapshot.
+        let reply = match result {
+            Ok(data) => serde_json::json!({"client":request.client,"id":request.id,"data":data}),
+            Err(error) => {
+                serde_json::json!({"client":request.client,"id":request.id,"error":error.to_string()})
+            }
+        };
+        host::post_view_message(preferences::VIEW, &reply.to_string())
+    }
+
+    fn settings_test_status(&self, key: &str, testing: bool, status: &str) {
+        let _ = host::post_view_message(
+            preferences::VIEW,
+            &serde_json::json!({"project": key, "testStatus": status, "testing": testing})
+                .to_string(),
+        );
+    }
+
+    fn cancel_settings_test(&mut self, key: &str) {
+        if let Some(test) = self.settings_tests.remove(key) {
+            test.transport.cancel();
+            self.settings_test_status(key, false, &format!("{} 连接测试已取消", test.backend));
+        }
+        host::cancel_schedule(&format!("settings-test-{key}"));
+    }
+
+    fn tick_settings_test(&mut self, key: &str) {
+        let Some(mut test) = self.settings_tests.remove(key) else {
+            return;
+        };
+        let result = if test.task.is_cancelled() {
+            Err("连接测试已取消".into())
+        } else if test.started.elapsed() > Duration::from_secs(60) {
+            Err("连接测试超时，配置和提交草稿未修改".into())
         } else {
-            String::new()
-        },
-        auto_copy: host::setting_bool("autoCopy").unwrap_or(false),
+            test.transport.poll()
+        };
+        let status = match result {
+            Ok(None) => {
+                if host::schedule(&format!("settings-test-{key}"), 250).is_ok() {
+                    self.settings_tests.insert(key.into(), test);
+                    return;
+                }
+                "连接测试无法继续，请重试".to_string()
+            }
+            Ok(Some(_)) => "连接成功，已收到模型回复".into(),
+            Err(error) => format!("连接失败：{error}"),
+        };
+        test.transport.cancel();
+        self.settings_test_status(key, false, &format!("{}：{status}", test.backend));
     }
 }
 
@@ -118,7 +269,7 @@ impl GitCommitTool {
         }
         let mut state = load(&key)?;
         let draft = current_draft()?;
-        let config = configuration(&state.backend);
+        let config = configuration(&state.backend, ctx)?;
         let (system, user) = prompts(&draft, &config)?;
         let request = request_hash(&draft, &config, &state.backend);
         if !force && request == state.request_hash && !state.body.is_empty() {
@@ -310,7 +461,7 @@ impl GitCommitTool {
             "generate" => self.generate(ctx, false),
             "regenerate" => self.generate(ctx, true),
             "show" => host::reveal_view(VIEW),
-            "settings" => host::open_settings(None),
+            "settings" => host::reveal_view(preferences::VIEW),
             "permissions" => host::open_permissions(),
             "add" | "detect" | "delete" | "clear" => self.tags(ctx, id),
             "cancel" => {
@@ -350,7 +501,7 @@ impl Plugin for GitCommitTool {
     fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
         host::subscribe(EventKind::SettingsChanged)?;
         host::subscribe(EventKind::ProjectClosed)?;
-        if host::setting_bool("autoGenerate").unwrap_or(false) {
+        if _ctx.has("events.input") {
             let _ = host::subscribe(EventKind::ActionPerformed);
         }
         Ok(())
@@ -372,6 +523,10 @@ impl Plugin for GitCommitTool {
                     self.cancel(&key);
                     self.statuses.remove(&key);
                     self.auto_attempts.remove(&key);
+                    self.cancel_settings_test(&key);
+                }
+                Event::Timer(id) if id.starts_with("settings-test-") => {
+                    self.tick_settings_test(id.trim_start_matches("settings-test-"));
                 }
                 Event::Timer(id) if id.starts_with("project-") => {
                     if let Err(e) = self.tick(id) {
@@ -385,7 +540,7 @@ impl Plugin for GitCommitTool {
                 }
                 Event::ActionPerformed(a)
                     if matches!(a.action.as_str(), "vcs.commit" | "toolwindow.commit")
-                        && host::setting_bool("autoGenerate").unwrap_or(false) =>
+                        && auto_generate(ctx) =>
                 {
                     if let Ok((_, key)) = project_key(ctx)
                         && host::schedule(&format!("auto-{key}"), 500).is_ok()
@@ -398,7 +553,7 @@ impl Plugin for GitCommitTool {
                     if !self.auto_pending.remove(expected) {
                         continue;
                     }
-                    if !host::setting_bool("autoGenerate").unwrap_or(false) {
+                    if !auto_generate(ctx) {
                         continue;
                     }
                     if let Ok((_, key)) = project_key(ctx) {
@@ -422,14 +577,8 @@ impl Plugin for GitCommitTool {
                     }
                 }
                 Event::Other { kind, .. } if kind == "settings-changed" => {
-                    if host::setting_bool("autoGenerate").unwrap_or(false) {
-                        let _ = host::subscribe(EventKind::ActionPerformed);
-                    } else {
-                        host::unsubscribe(EventKind::ActionPerformed);
-                        for key in self.auto_pending.drain() {
-                            host::cancel_schedule(&format!("auto-{key}"));
-                        }
-                    }
+                    // Input events remain gated per project; another project may have its own override.
+                    let _ = host::subscribe(EventKind::ActionPerformed);
                     host::refresh_view(VIEW);
                 }
                 _ => {}
@@ -521,7 +670,19 @@ impl Views for GitCommitTool {
         self.send_snapshot(ctx, None, None)?;
         Ok(View::new(Body::Html(ui::document(&key))))
     }
-    fn handle(&mut self, _view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
+    fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
+        if view == preferences::VIEW {
+            return match event {
+                ViewEvent::Message(text) => self.handle_settings(&text, ctx),
+                ViewEvent::Other { kind, .. } if kind == "closed" => {
+                    if let Ok((_, key)) = project_key(ctx) {
+                        self.cancel_settings_test(&key);
+                    }
+                    Ok(())
+                }
+                _ => Ok(()),
+            };
+        }
         match event {
             ViewEvent::Message(text) => {
                 let request = ui::parse(&text)?;

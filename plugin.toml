@@ -1,6 +1,6 @@
 id = "zhanghl.git-commit-tool"
 name = "Git Commit Tool"
-version = "0.1.1"
+version = "0.1.2"
 description = "Codex / API 双模式提交信息生成，项目独立迭代标签，草稿保护。"
 authors = ["zhanghl"]
 license = "MIT"
@@ -26,13 +26,13 @@ icon = "assets/icons/commit-tool.svg"
 
 [[contributes.commands]]
 id = "generate"
-icon = "assets/icons/ai-toolbar.svg"
+icon = "ext:zhanghl.git-commit-tool/view-commit-tool"
 title = "Git Commit Tool: 生成提交信息"
 category = "Git Commit Tool"
 
 [[contributes.commands]]
 id = "show"
-icon = "assets/icons/commit-tool.svg"
+icon = "ext:zhanghl.git-commit-tool/view-commit-tool"
 title = "Git Commit Tool: 打开标签与预览"
 category = "Git Commit Tool"
 
@@ -78,3 +78,10 @@ description = "保存在系统密钥链中，插件普通配置不保存密钥�
 name = "api-custom"
 label = "自定义 API API Key"
 description = "保存在系统密钥链中，插件普通配置不保存密钥。"
+
+[[contributes.dialogs]]
+id = "settings-dialog"
+title = "Git Commit Tool — 设置"
+web = "web/settings/index.html"
+width = 760
+height = 760

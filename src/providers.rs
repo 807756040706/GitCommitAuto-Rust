@@ -45,9 +45,7 @@ impl Transport {
             }
             let secret = format!("api-{backend}");
             if !host::secret_is_set(&secret) {
-                return Err(
-                    "请在 Settings → Plugins → Git Commit Tool 中配置对应的 API Key".into(),
-                );
+                return Err("请在插件设置的 API 配置中保存对应的 API Key".into());
             }
             let mut req = HttpRequest::post(
                 &config.endpoint,

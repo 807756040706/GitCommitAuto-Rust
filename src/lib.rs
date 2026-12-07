@@ -19,6 +19,8 @@ const VIEW: &str = "commit-tool";
 const NO_TAG: &str = domain::NO_TAG;
 
 struct Running {
+    fill: bool,
+    merge_tag: bool,
     transport: Transport,
     draft: CommitDraft,
     config: Config,
@@ -40,10 +42,12 @@ pub struct GitCommitTool {
     running: HashMap<String, Running>,
     statuses: HashMap<String, String>,
     auto_attempts: HashMap<String, Instant>,
+    panel_attempts: HashMap<String, Instant>,
     auto_pending: HashSet<String>,
     ui_serial: u64,
     ui_epoch: Option<String>,
     settings_tests: HashMap<String, SettingsTest>,
+    settings_statuses: HashMap<String, String>,
 }
 
 fn project_key(ctx: &Invocation) -> Result<(host::Project, String), Error> {
@@ -67,6 +71,15 @@ fn configuration(backend: &str, ctx: &Invocation) -> Result<Config, Error> {
     project_key(ctx)?;
     preferences::load()?.config(backend)
 }
+fn named_api() -> bool {
+    host::setting("apiProfilesVersion").is_some_and(|v| v == "1")
+        || host::setting_string("selectedApiProfile").is_some_and(|id| !id.is_empty())
+}
+fn current_backend(state: &mut ProjectState) {
+    if named_api() && state.backend != "codex" {
+        state.backend = "api".into();
+    }
+}
 fn auto_generate(ctx: &Invocation) -> bool {
     ctx.project().is_some() && host::setting_bool("autoGenerate").unwrap_or(false)
 }
@@ -82,7 +95,7 @@ impl GitCommitTool {
             return Err("未知生成方式".into());
         }
         let config = configuration(&backend, ctx)?;
-        let task = host::begin_task("Git Commit Tool：测试连接", true);
+        let task = host::begin_task("Git Commit Auto：测试连接", true);
         let transport = Transport::start(
             &backend,
             &config,
@@ -108,9 +121,9 @@ impl GitCommitTool {
     }
 
     fn settings_test_status(&mut self, key: &str, testing: bool, status: &str) {
-        self.status(key, status);
+        self.settings_statuses.insert(key.into(), status.into());
         if !testing {
-            host::notify(NotificationLevel::Info, "Git Commit Tool", status);
+            host::notify(NotificationLevel::Info, "Git Commit Auto", status);
         }
     }
 
@@ -155,6 +168,10 @@ fn current_draft() -> Result<CommitDraft, Error> {
 
 /// Only the original draft (or the message this plugin last wrote) may be replaced.
 fn apply_saved(state: &mut ProjectState) -> Result<(), Error> {
+    apply_saved_with_tag(state, true)
+}
+
+fn apply_saved_with_tag(state: &mut ProjectState, merge_tag: bool) -> Result<(), Error> {
     let draft = current_draft()?;
     if state.changes_hash.is_empty()
         || changes_hash(&draft) != state.changes_hash
@@ -164,12 +181,17 @@ fn apply_saved(state: &mut ProjectState) -> Result<(), Error> {
             "提交内容或消息已变化，未覆盖当前草稿。请重新生成，或复制预览后手动填写".into(),
         );
     }
-    let message = state.message();
+    let message = if merge_tag {
+        state.message()
+    } else {
+        state.body.trim().to_owned()
+    };
     if message.is_empty() {
         return Err("还没有可填入的提交信息".into());
     }
     host::set_commit_message(draft.revision, &message)?;
     state.baseline_message = message;
+    state.preview_only = false;
     Ok(())
 }
 
@@ -180,18 +202,31 @@ impl GitCommitTool {
     }
 
     fn generate(&mut self, ctx: &Invocation, force: bool) -> Result<(), Error> {
+        self.generate_mode(ctx, force, true, true)
+    }
+
+    fn generate_mode(
+        &mut self,
+        ctx: &Invocation,
+        force: bool,
+        fill: bool,
+        merge_tag: bool,
+    ) -> Result<(), Error> {
         let (project, key) = project_key(ctx)?;
         if self.running.contains_key(&key) {
             return Err("正在生成，请等待完成或先取消".into());
         }
         let mut state = load(&key)?;
         let draft = current_draft()?;
+        current_backend(&mut state);
         let config = configuration(&state.backend, ctx)?;
         let (system, user) = prompts(&draft, &config)?;
         let request = request_hash(&draft, &config, &state.backend);
         if !force && request == state.request_hash && !state.body.is_empty() {
             // Reuse a result only when it still owns the current message.
-            apply_saved(&mut state)?;
+            if fill {
+                apply_saved_with_tag(&mut state, merge_tag)?;
+            }
             save(&key, &state)?;
             self.status(
                 &key,
@@ -199,12 +234,14 @@ impl GitCommitTool {
             );
             return Ok(());
         }
-        let task = host::begin_task("Git Commit Tool：生成提交信息", true);
+        let task = host::begin_task("Git Commit Auto：生成提交信息", true);
         task.report(0, None, Some("正在连接生成服务"));
         let transport = Transport::start(&state.backend, &config, &system, &user, &project)?;
         self.running.insert(
             key.clone(),
             Running {
+                fill,
+                merge_tag,
                 transport,
                 draft,
                 config,
@@ -258,9 +295,17 @@ impl GitCommitTool {
                 run.state.body = clean_message(&body)?;
                 run.state.changes_hash = changes_hash(&run.draft);
                 run.state.baseline_message = run.draft.message.clone();
+                run.state.preview_only = !run.fill;
                 run.state.request_hash = run.request;
                 // Persist a recoverable preview first. A failed save must not claim success.
                 save(key, &run.state)?;
+                if !run.fill {
+                    if run.config.auto_copy {
+                        host::copy_to_clipboard(&run.state.body)?;
+                    }
+                    self.status(key, "生成完成");
+                    return Ok(());
+                }
                 // The original revision catches edits even if the user later restores the old text.
                 let current = current_draft()?;
                 if current.revision != run.draft.revision
@@ -272,16 +317,16 @@ impl GitCommitTool {
                     );
                     host::notify(
                         NotificationLevel::Warning,
-                        "Git Commit Tool",
+                        "Git Commit Auto",
                         "草稿已变化，生成结果保留在插件面板中，未覆盖提交消息",
                     );
                     return Ok(());
                 }
-                apply_saved(&mut run.state)?;
+                apply_saved_with_tag(&mut run.state, run.merge_tag)?;
                 save(key, &run.state)?;
                 run.task.report(1, Some(1), Some("已填入提交信息"));
                 if run.config.auto_copy {
-                    host::copy_to_clipboard(&run.state.message())?;
+                    host::copy_to_clipboard(&run.state.baseline_message)?;
                 }
                 self.status(key, "已生成并填入提交信息，请在 Commit 面板检查后提交");
                 Ok(())
@@ -357,7 +402,7 @@ impl GitCommitTool {
     }
 
     fn sync_tag(&mut self, key: &str, state: &mut ProjectState) {
-        if !state.body.is_empty() {
+        if !state.body.is_empty() && !state.preview_only {
             match apply_saved(state) {
                 Ok(()) => match save(key, state) {
                     Ok(()) => self.status(key, "标签已更新，提交信息已同步"),
@@ -434,6 +479,25 @@ impl Plugin for GitCommitTool {
         ctx: &Invocation,
         _arg: Option<&str>,
     ) -> Result<Option<String>, Error> {
+        if id == "settings-state" {
+            let key = project_key(ctx).ok().map(|(_, key)| key);
+            let profiles = preferences::named_profiles()?;
+            let mut secrets = serde_json::Map::new();
+            for name in ["api-openai", "api-deepseek", "api-qwen", "api-custom"]
+                .into_iter()
+                .map(str::to_owned)
+                .chain(profiles.iter().map(|p| p.secret.clone()))
+            {
+                secrets.insert(name.clone(), serde_json::json!(host::secret_is_set(&name)));
+            }
+            let busy = key
+                .as_ref()
+                .is_some_and(|k| self.settings_tests.contains_key(k));
+            let status = key.as_ref().and_then(|k| self.settings_statuses.get(k));
+            return Ok(Some(
+                serde_json::json!({"busy":busy, "status":status, "secrets":secrets}).to_string(),
+            ));
+        }
         self.action(id, ctx)?;
         Ok(None)
     }
@@ -445,7 +509,9 @@ impl Plugin for GitCommitTool {
                     self.cancel(&key);
                     self.statuses.remove(&key);
                     self.auto_attempts.remove(&key);
+                    self.panel_attempts.remove(&key);
                     self.cancel_settings_test(&key);
+                    self.settings_statuses.remove(&key);
                 }
                 Event::Timer(id) if id.starts_with("settings-test-") => {
                     self.tick_settings_test(id.trim_start_matches("settings-test-"));
@@ -455,7 +521,7 @@ impl Plugin for GitCommitTool {
                         self.status(id, e.to_string());
                         host::notify(
                             NotificationLevel::Warning,
-                            "Git Commit Tool",
+                            "Git Commit Auto",
                             &e.to_string(),
                         );
                     }
@@ -482,6 +548,12 @@ impl Plugin for GitCommitTool {
                         if key != expected {
                             continue;
                         }
+                        if self.running.contains_key(&key) {
+                            if host::schedule(&format!("auto-{key}"), 500).is_ok() {
+                                self.auto_pending.insert(key);
+                            }
+                            continue;
+                        }
                         let cooled = self
                             .auto_attempts
                             .get(&key)
@@ -492,7 +564,12 @@ impl Plugin for GitCommitTool {
                                 .is_ok_and(|d| d.message.trim().is_empty() && !d.changes.is_empty())
                         {
                             self.auto_attempts.insert(key.clone(), Instant::now());
-                            if let Err(e) = self.generate(ctx, false) {
+                            if let Err(e) = self.generate_mode(
+                                ctx,
+                                false,
+                                true,
+                                host::setting_bool("commitListenerMergeTag").unwrap_or(true),
+                            ) {
                                 self.status(&key, e.to_string());
                             }
                         }
@@ -517,7 +594,8 @@ impl GitCommitTool {
         error: Option<String>,
     ) -> Result<(), Error> {
         let (project, key) = project_key(ctx)?;
-        let state = load(&key)?;
+        let mut state = load(&key)?;
+        current_backend(&mut state);
         let branch = project
             .vcs_status()?
             .and_then(|s| s.branch)
@@ -537,7 +615,7 @@ impl GitCommitTool {
             "project": key, "id": reply.map(|r| r.0), "client": reply.map(|r| r.1),
             "epoch": epoch, "serial": self.ui_serial, "error": error,
             "state": {
-                "branch": branch, "backend": state.backend,
+                "branch": branch, "backend": state.backend, "namedApi": named_api(),
                 "tags": state.tags, "selected": state.selected,
                 "body": body, "preview": domain::merge_tag(body, &state.selected),
                 "busy": run.is_some(),
@@ -557,7 +635,20 @@ impl GitCommitTool {
             return Err("生成期间不能修改内容，请先取消".into());
         }
         match event {
-            ui::Event::Ready => Ok(()),
+            ui::Event::Ready => {
+                if host::setting_bool("panelAutoGenerate").unwrap_or(false)
+                    && !self.running.contains_key(&key)
+                    && self
+                        .panel_attempts
+                        .get(&key)
+                        .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+                    && current_draft().is_ok_and(|d| !d.changes.is_empty())
+                {
+                    self.panel_attempts.insert(key, Instant::now());
+                    self.generate_mode(ctx, false, false, true)?;
+                }
+                Ok(())
+            }
             ui::Event::Field { field, value } => {
                 self.handle(VIEW, ViewEvent::Field(field, value), ctx)
             }
@@ -642,6 +733,7 @@ impl Views for GitCommitTool {
                     }
                     _ => return Err("无效字段内容".into()),
                 }
+                current_backend(&mut state);
                 save(&key, &state)?;
                 if field == "tag" {
                     self.sync_tag(&key, &mut state);

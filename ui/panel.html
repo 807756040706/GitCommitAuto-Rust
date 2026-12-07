@@ -46,9 +46,9 @@
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) { button { transition: none; } button:active:not(:disabled) { transform: none; } }
 </style>
-<main id="panel" aria-label="Git Commit Tool">
+<main id="panel" aria-label="Git Commit Auto">
   <div class="branch"><span class="muted">当前分支：</span><strong id="branch">—</strong><button class="settings" data-action="settings" title="插件设置" aria-label="插件设置">⚙</button></div>
-  <div class="provider"><label for="backend" class="muted">生成方式</label><select id="backend"><option value="codex">Codex · 本机登录</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="qwen">通义千问</option><option value="custom">自定义 API</option></select></div>
+  <div class="provider"><label for="backend" class="muted">生成方式</label><select id="backend"><option value="codex">Codex · 本机登录</option><option value="api">API · 当前配置</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="qwen">通义千问</option><option value="custom">自定义 API</option></select></div>
   <div class="sections" id="sections">
     <fieldset><legend>标签</legend>
       <div class="row tag-tools"><button data-action="detect">从分支识别</button><button data-action="delete">删除选中</button><button data-action="clear">清空全部</button></div>
@@ -124,6 +124,9 @@
     state = s;
     $('branch').textContent = s.branch;
     $('branch').title = s.branch;
+    for (const option of $('backend').options) {
+      option.hidden = option.disabled = !!s.namedApi && !['codex', 'api'].includes(option.value);
+    }
     $('backend').value = s.backend;
     const signature = JSON.stringify(s.tags);
     if (signature !== tagSignature) {

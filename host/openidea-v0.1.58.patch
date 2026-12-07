@@ -1,0 +1,350 @@
+diff --git a/crates/ide-host/src/plugins/api.rs b/crates/ide-host/src/plugins/api.rs
+index 9919a40..98e3121 100644
+--- a/crates/ide-host/src/plugins/api.rs
++++ b/crates/ide-host/src/plugins/api.rs
+@@ -786,6 +786,8 @@ pub(super) struct Shared {
+     pub(super) prompts: Mutex<HashMap<u64, PromptEntry>>,
+     /// Plugins being stopped: their calls may not open new prompts (taken before `prompts`).
+     pub(super) prompts_blocked: Mutex<BTreeSet<String>>,
++    /// Serializes secret writes with the uninstall names snapshot.
++    pub(super) secret_uninstalling: Mutex<BTreeSet<String>>,
+     /// One network question per plugin; refusals throttle all hosts for 30 seconds.
+     net_prompts: Mutex<HashMap<String, Option<Instant>>>,
+     pub net_hosts_session_only: AtomicBool,
+@@ -906,6 +908,7 @@ impl Shared {
+             process_shutdowns: Mutex::default(),
+             prompts: Mutex::default(),
+             prompts_blocked: Mutex::default(),
++            secret_uninstalling: Mutex::default(),
+             net_prompts: Mutex::default(),
+             net_hosts_session_only: AtomicBool::new(false),
+             session_net_hosts: Mutex::default(),
+@@ -3654,10 +3657,7 @@ impl HostApi for PluginApi {
+     }
+ 
+     fn secret_set(&self, name: &str, value: Option<&str>) -> Result<(), HostError> {
+-        if !self.shared.ui.items(super::providers::SECRETS_POINT, Some(self.id())).iter().any(|s| s.key == name) {
+-            return Err(HostError::NotFound(format!("undeclared secret {name:?}")));
+-        }
+-        self.shared.secrets.read().set(self.id(), name, value).map_err(HostError::Failed)
++        super::secret_names::set(&self.shared, self.id(), name, value)
+     }
+     fn begin_loopback(&self, client: &str, path: &str) -> Result<(u64, String), HostError> {
+         let closed = self.shared.closed_clients.lock();
+diff --git a/crates/ide-host/src/plugins/mod.rs b/crates/ide-host/src/plugins/mod.rs
+index 5ba9d66..c42eb84 100644
+--- a/crates/ide-host/src/plugins/mod.rs
++++ b/crates/ide-host/src/plugins/mod.rs
+@@ -60,6 +60,7 @@ pub mod remote_host;
+ mod run_detectors;
+ pub mod run_targets;
+ pub mod search;
++mod secret_names;
+ mod semantic_tokens;
+ mod skills;
+ mod snippets;
+@@ -1491,38 +1492,54 @@ impl PluginHost {
+                 "development plugins are removed by deleting them from .openidea/plugins or unlinking them",
+             ));
+         }
+-        // Its secrets (kept outside its directory, in the OS keychain on the desktop) go with it.
+-        let secrets: Vec<String> = plugin
+-            .manifest()
+-            .contributes
+-            .get(providers::SECRETS_POINT)
+-            .and_then(toml::Value::as_array)
+-            .into_iter()
+-            .flatten()
+-            .filter_map(|s| s.get("name")?.as_str().map(str::to_owned))
+-            .collect();
+-        let mut pending = install::PendingUninstall {
+-            id: id.to_owned(),
+-            name: plugin.manifest().name.clone(),
+-            version: plugin.manifest().version.clone(),
+-            flat: plugin.dir() == self.plugins_dir.join(id),
+-            secrets: secrets.clone(),
+-            error: None,
+-        };
+-        // A broken manifest has no trusted identity to journal; keep its existing removal path.
+-        if !plugin.invalid {
+-            install::remember_uninstall(&self.plugins_dir, &pending, plugin.dir())?;
+-        }
+-        // Retain registration for retry, but prevent concurrent on-demand activation.
+-        self.shared.block_prompts(id);
+-        {
++        // Serialize the names snapshot with secret writes and on-demand activation.
++        let (secrets, mut pending, journal_error) = {
+             let _activating = plugin.activating.lock();
++            let mut blocked = self.shared.secret_uninstalling.lock();
++            // Its secrets (kept outside its directory, in the OS keychain on the desktop) go with it.
++            let mut secrets: Vec<String> = plugin
++                .manifest()
++                .contributes
++                .get(providers::SECRETS_POINT)
++                .and_then(toml::Value::as_array)
++                .into_iter()
++                .flatten()
++                .filter_map(|s| s.get("name")?.as_str().map(str::to_owned))
++                .collect();
++            secrets.retain(|name| !name.ends_with('*'));
++            let journal_error = match secret_names::names(&self.shared.data_dir, id) {
++                Ok(names) => {
++                    secrets.extend(names);
++                    None
++                }
++                Err(_) => Some("Cannot read plugin secret names; uninstall stopped."),
++            };
++            secrets.sort();
++            secrets.dedup();
++            let pending = install::PendingUninstall {
++                id: id.to_owned(),
++                name: plugin.manifest().name.clone(),
++                version: plugin.manifest().version.clone(),
++                flat: plugin.dir() == self.plugins_dir.join(id),
++                secrets: secrets.clone(),
++                error: None,
++            };
++            // A broken manifest has no trusted identity to journal; keep its existing removal path.
++            if !plugin.invalid {
++                install::remember_uninstall(&self.plugins_dir, &pending, plugin.dir())?;
++            }
++            // Retain registration for retry, but prevent concurrent on-demand activation.
++            blocked.insert(id.to_owned());
+             let mut meta = plugin.meta.lock();
+             meta.uninstalling = true;
+             meta.status = PluginStatus::Disabled;
+-        }
++            (secrets, pending, journal_error)
++        };
+         self.stop(&plugin);
+         let cleanup = || -> std::io::Result<()> {
++            if let Some(message) = journal_error {
++                return Err(std::io::Error::other(message));
++            }
+             self.remove_database_sources(id).map_err(|e| std::io::Error::other(e.message))?;
+             install::check_cleanup_parent(&self.plugins_dir, &self.shared.data_dir.join(id))?;
+             install::check_cleanup_parent(&self.plugins_dir, plugin.dir())?;
+@@ -1581,6 +1598,7 @@ impl PluginHost {
+             return Err(e.into());
+         }
+         self.unload(id);
++        self.shared.secret_uninstalling.lock().remove(id);
+         self.reconcile();
+         self.changed();
+         Ok(())
+@@ -2076,12 +2094,12 @@ impl PluginHost {
+     /// Stores (or, with `None`, deletes) a secret the plugin declares under
+     /// `[[contributes.secrets]]`.
+     pub fn set_secret(&self, id: &str, name: &str, value: Option<&str>) -> IdeResult<()> {
++        let _guard = self.lifecycle.lock();
++        self.check_uninstall_pending(id)?;
+         let plugin = self.get(id)?;
+-        if !self.ui.items(providers::SECRETS_POINT, Some(plugin.id())).iter().any(|s| s.key == name) {
+-            return Err(IdeError::not_found(format!("plugin {id:?} declares no secret {name:?}")));
+-        }
+         let value = value.map(str::trim).filter(|v| !v.is_empty());
+-        self.shared.secrets.read().set(plugin.id(), name, value).map_err(IdeError::internal)
++        secret_names::set(&self.shared, plugin.id(), name, value)
++            .map_err(|_| IdeError::invalid("Cannot save plugin secret; check the declaration and secure storage."))
+     }
+ 
+     /// The declared secrets of a plugin and whether each is set.
+diff --git a/crates/ide-host/src/plugins/providers.rs b/crates/ide-host/src/plugins/providers.rs
+index c635792..e7a3b11 100644
+--- a/crates/ide-host/src/plugins/providers.rs
++++ b/crates/ide-host/src/plugins/providers.rs
+@@ -304,7 +304,7 @@ struct SecretDecl {
+ /// `[[contributes.secrets]]` (a UI point: Settings › Plugins lists them).
+ pub(super) fn secret(_pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+     let d: SecretDecl = decode(SECRETS_POINT, decl)?;
+-    validate_item_id(&d.name, "secret name")?;
++    validate_item_id(d.name.strip_suffix('*').unwrap_or(&d.name), "secret name")?;
+     if d.label.trim().is_empty() || d.label.len() > 128 || d.description.as_ref().is_some_and(|x| x.len() > 1024) {
+         return Err(format!("secret {:?}: `label` 1–128 bytes, `description` up to 1 KiB", d.name));
+     }
+diff --git a/src/features/plugins/secrets.tsx b/src/features/plugins/secrets.tsx
+index f6838a8..e73da83 100644
+--- a/src/features/plugins/secrets.tsx
++++ b/src/features/plugins/secrets.tsx
+@@ -96,15 +96,17 @@ export function SecretsDetails({ plugin, items }: { plugin: PluginInfo; items: U
+   return (
+     <>
+       <ul className={styles.items} aria-label={tx("Secrets")}>
+-        {items.map(({ decl }) => (
+-          <SecretRow
+-            key={decl.name}
+-            plugin={plugin}
+-            decl={decl}
+-            isSet={state.some((s) => s.name === decl.name && s.set)}
+-            onChanged={refresh}
+-          />
+-        ))}
++        {items
++          .filter(({ decl }) => !decl.name.endsWith("*"))
++          .map(({ decl }) => (
++            <SecretRow
++              key={decl.name}
++              plugin={plugin}
++              decl={decl}
++              isSet={state.some((s) => s.name === decl.name && s.set)}
++              onChanged={refresh}
++            />
++          ))}
+       </ul>
+       <div className={styles.muted}>
+         <T>The plugin can only send these with its network requests; it cannot read them.</T>
+diff --git a/src/features/plugins/settings.tsx b/src/features/plugins/settings.tsx
+index 100df36..8d48029 100644
+--- a/src/features/plugins/settings.tsx
++++ b/src/features/plugins/settings.tsx
+@@ -26,6 +26,8 @@ import { itemsOf } from "./projection";
+ import { SecretsDetails, type SecretDecl } from "./secrets";
+ import { PERMISSIONS_FOCUS, SETTINGS_PAGE_ID, usePlugins } from "./store";
+ import styles from "./PluginSettings.module.css";
++import { GitCommitAutoSettings } from "./GitCommitAutoSettings";
++import { GIT_COMMIT_AUTO_ID } from "./gitCommitAutoModel";
+ 
+ /** API 1.21: a label, hint and package icon for one `enum` value. */
+ interface SettingOption {
+@@ -685,7 +687,12 @@ export function projectSettings(pluginId: string, decl: SettingsDecl): () => voi
+       title: decl.title,
+       projectScope: true,
+       keywords: ["plugin", pluginId, ...keywords(decl)],
+-      component: pages.length ? undefined : settingsPage(pluginId, decl),
++      component:
++        pluginId === GIT_COMMIT_AUTO_ID && decl.properties.some((s) => s.key === "ideaSettingsLayout")
++          ? GitCommitAutoSettings
++          : pages.length
++            ? undefined
++            : settingsPage(pluginId, decl),
+     },
+     // In the manifest's order, not alphabetically by title.
+     ...pages.map((p, i) => ({
+diff --git a/src/platform/locales/text/en.json b/src/platform/locales/text/en.json
+index f1f12c5..5abbf9b 100644
+--- a/src/platform/locales/text/en.json
++++ b/src/platform/locales/text/en.json
+@@ -5926,5 +5926,58 @@
+   "Subversion commands run by the IDE appear here.": "Subversion commands run by the IDE appear here.",
+   "Version control commands run by the IDE appear here.": "Version control commands run by the IDE appear here.",
+   "A newer format cannot be changed back, and older Subversion clients cannot read the working copy.": "A newer format cannot be changed back, and older Subversion clients cannot read the working copy.",
+-  "Other files ({count})": "Other files ({count})"
++  "Other files ({count})": "Other files ({count})",
++  "API profiles could not be read. The original data is unchanged; repair the profile settings.": "API profiles could not be read. The original data is unchanged; repair the profile settings.",
++  "Could not read connection status. Cancel the test and try again.": "Could not read connection status. Cancel the test and try again.",
++  "You can save up to 128 API profiles.": "You can save up to 128 API profiles.",
++  "New profile": "New profile",
++  "Delete profile": "Delete profile",
++  "Enter a profile name, API address, API key and model name.": "Enter a profile name, API address, API key and model name.",
++  "Enter an API key.": "Enter an API key.",
++  "Settings were not saved. Check the values and try again.": "Settings were not saved. Check the values and try again.",
++  "Connection verification failed.": "Connection verification failed.",
++  "Codex · Local sign-in": "Codex · Local sign-in",
++  "Git Commit Auto settings": "Git Commit Auto settings",
++  "Profile name": "Profile name",
++  "API address": "API address",
++  "API key": "API key",
++  "Model name": "Model name",
++  "Use the local Codex sign-in. Leave the model empty to use its default.": "Use the local Codex sign-in. Leave the model empty to use its default.",
++  "API key pending save": "API key pending save",
++  "✓ API key securely stored: ••••••••": "✓ API key securely stored: ••••••••",
++  "API key is not set": "API key is not set",
++  "Verifying…": "Verifying…",
++  "Verify and save": "Verify and save",
++  "Could not cancel. Try again.": "Could not cancel. Try again.",
++  "Generation language": "Generation language",
++  "Chinese": "Chinese",
++  "Generate when the panel opens": "Generate when the panel opens",
++  "Copy to clipboard automatically": "Copy to clipboard automatically",
++  "Fill the commit window automatically": "Fill the commit window automatically",
++  "Include tag": "Include tag",
++  "Exclude tag": "Exclude tag",
++  "Use a custom prompt instead of the default": "Use a custom prompt instead of the default",
++  "Custom prompt": "Custom prompt",
++  "Support the author": "Support the author",
++  "Alipay donation QR code": "Alipay donation QR code",
++  "☕ Support the author": "☕ Support the author",
++  "API configuration": "API configuration",
++  "All information stays on this device. API keys are encrypted in the operating system credential store.": "All information stays on this device. API keys are encrypted in the operating system credential store.",
++  "Profile name:": "Profile name:",
++  "API address:": "API address:",
++  "API key:": "API key:",
++  "Model name:": "Model name:",
++  "Add profile": "Add profile",
++  "Cancel verification": "Cancel verification",
++  "Features": "Features",
++  "Generation language:": "Generation language:",
++  "Generate an AI commit message when the Git Commit Auto panel opens": "Generate an AI commit message when the Git Commit Auto panel opens",
++  "Copy the generated commit message to the clipboard": "Copy the generated commit message to the clipboard",
++  "Generate and fill the message when the Commit window opens; preserve manually edited messages.": "Generate and fill the message when the Commit window opens; preserve manually edited messages.",
++  "Prompt settings": "Prompt settings",
++  "Wishing you zero bugs and a successful first run": "Wishing you zero bugs and a successful first run",
++  "English": "English",
++  "Custom system prompt for generating commit messages.\nLeave empty to use the default prompt.\n\nAvailable context:\n- Git diff is appended to the user message automatically\n\nExample:\nYou generate conventional commit messages.\nFormat: <type>(<scope>): <description>": "Custom system prompt for generating commit messages.\nLeave empty to use the default prompt.\n\nAvailable context:\n- Git diff is appended to the user message automatically\n\nExample:\nYou generate conventional commit messages.\nFormat: <type>(<scope>): <description>",
++  "Delete profile “{name}”?": "Delete profile “{name}”?",
++  "Choose API profile": "Choose API profile"
+ }
+diff --git a/src/platform/locales/text/zh.json b/src/platform/locales/text/zh.json
+index c3c36f7..a6eefd6 100644
+--- a/src/platform/locales/text/zh.json
++++ b/src/platform/locales/text/zh.json
+@@ -12816,5 +12816,58 @@
+   "Subversion commands run by the IDE appear here.": "IDE 运行的 Subversion 命令会显示在这里。",
+   "Version control commands run by the IDE appear here.": "IDE 运行的版本控制命令会显示在这里。",
+   "A newer format cannot be changed back, and older Subversion clients cannot read the working copy.": "较新的格式无法改回，旧版 Subversion 客户端将无法读取该工作副本。",
+-  "Other files ({count})": "其他文件 ({count})"
++  "Other files ({count})": "其他文件 ({count})",
++  "API profiles could not be read. The original data is unchanged; repair the profile settings.": "API 配置无法识别，原数据未修改。请修复设置中的配置数据。",
++  "Could not read connection status. Cancel the test and try again.": "连接状态读取失败，请取消测试后重试",
++  "You can save up to 128 API profiles.": "最多保存 128 个 API 配置",
++  "New profile": "新配置",
++  "Delete profile": "删除配置",
++  "Enter a profile name, API address, API key and model name.": "请填写配置名称、API 地址、API 密钥和模型名称",
++  "Enter an API key.": "请填写 API 密钥",
++  "Settings were not saved. Check the values and try again.": "设置未保存，请检查输入后重试",
++  "Connection verification failed.": "连接校验失败",
++  "Codex · Local sign-in": "Codex · 本机登录",
++  "Git Commit Auto settings": "Git Commit Auto 设置",
++  "Profile name": "配置名称",
++  "API address": "API 地址",
++  "API key": "API 密钥",
++  "Model name": "模型名称",
++  "Use the local Codex sign-in. Leave the model empty to use its default.": "复用本机 Codex 登录，模型留空使用默认值",
++  "API key pending save": "API 密钥待保存",
++  "✓ API key securely stored: ••••••••": "✓ API 密钥已安全存储：••••••••",
++  "API key is not set": "API 密钥尚未设置",
++  "Verifying…": "正在校验…",
++  "Verify and save": "校验并保存",
++  "Could not cancel. Try again.": "取消失败，请重试",
++  "Generation language": "生成语言",
++  "Chinese": "中文",
++  "Generate when the panel opens": "面板自动生成",
++  "Copy to clipboard automatically": "自动复制到剪贴板",
++  "Fill the commit window automatically": "提交窗口自动填充",
++  "Include tag": "拼接标签",
++  "Exclude tag": "不拼接标签",
++  "Use a custom prompt instead of the default": "使用自定义提示词替代默认提示词",
++  "Custom prompt": "自定义提示词",
++  "Support the author": "打赏她",
++  "Alipay donation QR code": "支付宝收款二维码",
++  "☕ Support the author": "☕ 打赏她",
++  "API configuration": "API 配置",
++  "All information stays on this device. API keys are encrypted in the operating system credential store.": "全部信息保存在本地。API 密钥通过操作系统密钥链加密存储。",
++  "Profile name:": "配置名称：",
++  "API address:": "API 地址：",
++  "API key:": "API 密钥：",
++  "Model name:": "模型名称：",
++  "Add profile": "新增配置",
++  "Cancel verification": "取消校验",
++  "Features": "功能设置",
++  "Generation language:": "生成语言：",
++  "Generate an AI commit message when the Git Commit Auto panel opens": "打开 Git Commit Auto 面板时自动生成 AI commit 信息",
++  "Copy the generated commit message to the clipboard": "生成后将 commit 信息自动复制到剪贴板",
++  "Generate and fill the message when the Commit window opens; preserve manually edited messages.": "启用后，打开 Commit 窗口时自动生成并填入提交信息；保留手动编辑的消息。",
++  "Prompt settings": "提示词设置",
++  "Wishing you zero bugs and a successful first run": "愿小主，零 Bug，一遍过",
++  "English": "英语",
++  "Custom system prompt for generating commit messages.\nLeave empty to use the default prompt.\n\nAvailable context:\n- Git diff is appended to the user message automatically\n\nExample:\nYou generate conventional commit messages.\nFormat: <type>(<scope>): <description>": "自定义系统提示词，用于生成 commit 信息。\n留空则使用默认提示词。\n\n可用上下文：\n- Git diff 会自动附加到用户消息中\n\n示例：\n你是 commit 信息生成器，生成规范化的 commit 信息。\n格式：<type>(<scope>): <description>",
++  "Delete profile “{name}”?": "确定删除配置“{name}”？",
++  "Choose API profile": "选择配置"
+ }

@@ -34,6 +34,8 @@ files = {
     "docs/适配验证.md": ROOT / "docs/适配验证.md",
     "LICENSE": ROOT / "LICENSE",
     "NOTICE": ROOT / "NOTICE",
+    "host/README.md": ROOT / "host/README.md",
+    "host/OPENIDEA-LICENSE": ROOT / "host/OPENIDEA-LICENSE",
     "assets/icons/commit-tool-vector.svg": ROOT / "assets/icons/commit-tool-vector.svg",
     "OPENIDEA-SDK-LICENSE": sdk / "LICENSE",
 }

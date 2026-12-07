@@ -478,3 +478,169 @@ fn incomplete_unused_api_configuration_does_not_block_codex() {
     assert!(auto_generate(&h.invocation()));
     assert!(configuration("custom", &h.invocation()).is_err());
 }
+
+#[test]
+fn named_profiles_choose_their_own_key_and_accept_idea_base_urls() {
+    let h = setup();
+    h.set_setting("apiProfiles", r#"[{"id":"first","name":"开发","endpoint":"https://api.openai.com/v1","model":"first-model","secret":"api-profile-first"},{"id":"second","name":"测试","endpoint":"https://api.openai.com/v1/chat/completions","model":"second-model","secret":"api-profile-second"}]"#);
+    h.set_setting("selectedApiProfile", r#""second""#);
+    h.set_secret("api-profile-first", "first-test-key");
+    h.set_secret("api-profile-second", "second-test-key");
+    let c = configuration("api", &h.invocation()).unwrap();
+    assert_eq!(c.model, "second-model");
+    assert_eq!(c.endpoint, "https://api.openai.com/v1/chat/completions");
+    assert_eq!(c.secret, "api-profile-second");
+    h.on_fetch(|req| {
+        assert!(
+            req.headers
+                .iter()
+                .any(|(_, v)| v == "Bearer second-test-key")
+        );
+        let body = String::from_utf8(req.body.clone().unwrap()).unwrap();
+        assert!(body.contains("second-model"));
+        assert!(!body.contains("first-test-key") && !body.contains("second-test-key"));
+        Ok(HttpResponse {
+            status: 200,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: br#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#.to_vec(),
+        })
+    });
+    let project = h.invocation().project().unwrap();
+    let mut transport = Transport::start("api", &c, "test", "test", &project).unwrap();
+    assert_eq!(transport.poll().unwrap(), Some("OK".into()));
+    h.set_setting("selectedApiProfile", r#""first""#);
+    let c = configuration("api", &h.invocation()).unwrap();
+    assert_eq!(c.endpoint, "https://api.openai.com/v1/chat/completions");
+    assert_eq!(c.secret, "api-profile-first");
+}
+
+#[test]
+fn malformed_named_profiles_do_not_reset_or_override_codex() {
+    let h = setup();
+    h.set_setting("apiProfiles", r#"[{"id":"bad","name":"bad","endpoint":"https://example.com/v1","model":"m","secret":"unrelated-token"}]"#);
+    assert!(configuration("api", &h.invocation()).is_err());
+    assert!(configuration("codex", &h.invocation()).is_ok());
+    assert!(
+        host::setting("apiProfiles")
+            .unwrap()
+            .contains("unrelated-token")
+    );
+}
+
+#[test]
+fn panel_auto_generate_preserves_commit_message_and_only_updates_preview() {
+    let h = setup();
+    h.set_setting("panelAutoGenerate", "true");
+    h.edit_commit_message("正在编写的提交消息");
+    let mut p = GitCommitTool::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.frame_event(ui::Event::Ready, &h.invocation()).unwrap();
+    assert!(p.running.contains_key(&key));
+    p.tick(&key).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "正在编写的提交消息");
+    assert_eq!(load(&key).unwrap().body, "feat: update");
+    p.frame_event(ui::Event::Ready, &h.invocation()).unwrap();
+    assert!(!p.running.contains_key(&key));
+}
+
+#[test]
+fn automatic_fill_can_omit_tag_without_removing_the_selected_tag() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.generate_mode(&h.invocation(), false, true, false)
+        .unwrap();
+    p.tick(&key).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "feat: update");
+    assert_eq!(load(&key).unwrap().selected, "本次迭代");
+    assert_eq!(load(&key).unwrap().baseline_message, "feat: update");
+}
+
+#[test]
+fn preview_only_tag_changes_do_not_claim_the_manual_draft() {
+    let h = setup();
+    h.set_setting("panelAutoGenerate", "true");
+    h.edit_commit_message("手动消息");
+    let mut p = GitCommitTool::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.frame_event(ui::Event::Ready, &h.invocation()).unwrap();
+    p.tick(&key).unwrap();
+    let mut state = load(&key).unwrap();
+    state.add_tag("下一迭代").unwrap();
+    p.sync_tag(&key, &mut state);
+    assert_eq!(h.commit_draft().unwrap().message, "手动消息");
+    apply_saved(&mut state).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "[下一迭代] feat: update");
+}
+
+#[test]
+fn settings_metadata_does_not_need_an_open_project_or_return_keys() {
+    let h = setup();
+    h.set_secret("api-openai", "synthetic-private-value");
+    h.set_project_root(None);
+    let mut p = GitCommitTool::default();
+    let raw = p
+        .run_command("settings-state", &h.invocation(), None)
+        .unwrap()
+        .unwrap();
+    let metadata: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(metadata["secrets"]["api-openai"], true);
+    assert_eq!(metadata["busy"], false);
+    assert!(!raw.contains("synthetic-private-value"));
+}
+
+#[test]
+fn named_settings_migrate_legacy_panel_mode_visibly_and_use_edited_profile() {
+    let h = setup();
+    h.set_setting("apiProfiles", r#"[{"id":"openai","name":"OpenAI","endpoint":"https://api.openai.com/v1","model":"edited-model","secret":"api-openai"}]"#);
+    h.set_setting("selectedApiProfile", r#""openai""#);
+    let mut p = GitCommitTool::default();
+    let snapshot = frame(&mut p, &h, serde_json::json!({"type":"ready"}));
+    assert_eq!(snapshot["state"]["namedApi"], true);
+    assert_eq!(snapshot["state"]["backend"], "api");
+    p.generate(&h.invocation(), false).unwrap();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    assert_eq!(p.running[&key].state.backend, "api");
+    assert_eq!(p.running[&key].config.model, "edited-model");
+}
+
+#[test]
+fn commit_auto_fill_waits_for_panel_preview_and_has_an_independent_cooldown() {
+    let h = setup();
+    h.set_setting("panelAutoGenerate", "true");
+    h.set_setting("autoGenerate", "true");
+    let ctx = h.invocation();
+    let mut p = GitCommitTool::default();
+    let (_, key) = project_key(&ctx).unwrap();
+    p.frame_event(ui::Event::Ready, &ctx).unwrap();
+    let action = Event::ActionPerformed(openidea_plugin::ActionPerformed {
+        action: "vcs.commit".into(),
+        title: "Commit".into(),
+        source: openidea_plugin::ActionSource::Menu,
+        shortcut: None,
+    });
+    p.handle_events(&[action], &ctx);
+    let timer = h.fire_timer(&format!("auto-{key}")).unwrap();
+    p.handle_events(&[timer], &ctx);
+    assert!(p.auto_pending.contains(&key));
+    p.tick(&key).unwrap();
+    assert!(h.commit_draft().unwrap().message.is_empty());
+    h.on_fetch(|_| panic!("cached preview must not make another request"));
+    let timer = h.fire_timer(&format!("auto-{key}")).unwrap();
+    p.handle_events(&[timer], &ctx);
+    assert_eq!(h.commit_draft().unwrap().message, "[本次迭代] feat: update");
+}
+
+#[test]
+fn deleting_all_named_profiles_does_not_restore_legacy_provider_modes() {
+    let h = setup();
+    h.set_setting("apiProfilesVersion", "1");
+    h.set_setting("apiProfiles", "[]");
+    h.set_setting("selectedApiProfile", r#""""#);
+    let mut p = GitCommitTool::default();
+    let snapshot = frame(&mut p, &h, serde_json::json!({"type":"ready"}));
+    assert_eq!(snapshot["state"]["namedApi"], true);
+    assert_eq!(snapshot["state"]["backend"], "api");
+    assert!(p.generate(&h.invocation(), false).is_err());
+    assert!(p.running.is_empty());
+}

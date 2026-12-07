@@ -1,6 +1,6 @@
 id = "zhanghl.git-commit-tool"
-name = "Git Commit Tool"
-version = "0.1.5"
+name = "Git Commit Auto"
+version = "0.2.0"
 description = "Codex / API 双模式提交信息生成，项目独立迭代标签，草稿保护。"
 authors = ["zhanghl"]
 license = "MIT"
@@ -15,46 +15,46 @@ required = ["project.read", "vcs.read", "vcs.write", "storage", "events", "clipb
 optional = ["process:codex", "secrets", "net:api.openai.com", "net:api.deepseek.com", "net:dashscope.aliyuncs.com", "net:ask", "events.input"]
 
 [contributes.settings]
-title = "Git Commit Tool"
+title = "Git Commit Auto"
 
 schema = "settings.schema.json"
 
 [[contributes.views]]
 id = "commit-tool"
-title = "Git Commit Tool"
+title = "Git Commit Auto"
 location = "right"
 icon = "assets/icons/commit-tool-vector.svg"
 
 [[contributes.commands]]
 id = "generate"
 icon = "ext:zhanghl.git-commit-tool/view-commit-tool"
-title = "Git Commit Tool: 生成提交信息"
-category = "Git Commit Tool"
+title = "Git Commit Auto: 生成提交信息"
+category = "Git Commit Auto"
 
 [[contributes.commands]]
 id = "settings"
-title = "Git Commit Tool: 打开设置"
-category = "Git Commit Tool"
+title = "Git Commit Auto: 打开设置"
+category = "Git Commit Auto"
 
 [[contributes.commands]]
 id = "permissions"
-title = "Git Commit Tool: 管理权限"
-category = "Git Commit Tool"
+title = "Git Commit Auto: 管理权限"
+category = "Git Commit Auto"
 
 [[contributes.commands]]
 id = "cancel"
-title = "Git Commit Tool: 取消生成"
-category = "Git Commit Tool"
+title = "Git Commit Auto: 取消生成"
+category = "Git Commit Auto"
 
 [[contributes.commands]]
 id = "test-connection"
-title = "Git Commit Tool: 测试当前配置连接"
-category = "Git Commit Tool"
+title = "Git Commit Auto: 测试当前配置连接"
+category = "Git Commit Auto"
 
 [[contributes.commands]]
 id = "cancel-connection-test"
-title = "Git Commit Tool: 取消连接测试"
-category = "Git Commit Tool"
+title = "Git Commit Auto: 取消连接测试"
+category = "Git Commit Auto"
 
 [[contributes.menus]]
 menu = "commit.message"
@@ -79,3 +79,13 @@ description = "保存在系统密钥链中，插件普通配置不保存密钥�
 name = "api-custom"
 label = "自定义 API API Key"
 description = "保存在系统密钥链中，插件普通配置不保存密钥。"
+
+[[contributes.commands]]
+id = "settings-state"
+title = "Git Commit Auto: 设置状态"
+category = "Git Commit Auto"
+
+[[contributes.secrets]]
+name = "api-profile-*"
+label = "API 配置密钥"
+description = "命名配置的密钥保存在系统钥匙串。"

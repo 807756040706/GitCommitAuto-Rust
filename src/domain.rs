@@ -2,7 +2,7 @@ use openidea_plugin::{CommitDraft, Error};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const BACKENDS: [&str; 5] = ["codex", "openai", "deepseek", "qwen", "custom"];
+pub const BACKENDS: [&str; 6] = ["codex", "api", "openai", "deepseek", "qwen", "custom"];
 pub const MAX_MESSAGE: usize = 32 * 1024;
 pub const MAX_DIFF: usize = 200 * 1024;
 
@@ -13,6 +13,8 @@ pub struct Config {
     pub endpoint: String,
     pub prompt: String,
     pub auto_copy: bool,
+    #[serde(default)]
+    pub secret: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -25,6 +27,7 @@ pub struct ProjectState {
     pub body: String,
     pub changes_hash: String,
     pub baseline_message: String,
+    pub preview_only: bool,
     pub request_hash: String,
 }
 
@@ -251,6 +254,7 @@ mod tests {
             endpoint: String::new(),
             prompt: String::new(),
             auto_copy: false,
+            secret: String::new(),
         }
     }
 

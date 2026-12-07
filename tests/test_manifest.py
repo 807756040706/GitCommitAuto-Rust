@@ -17,7 +17,7 @@ class ManifestContract(unittest.TestCase):
         import json
         manifest = tomllib.loads((ROOT / 'plugin.toml').read_text())
         settings = manifest['contributes']['settings']
-        self.assertEqual(settings['title'], 'Git Commit Tool')
+        self.assertEqual(settings['title'], 'Git Commit Auto')
         self.assertFalse(settings.get('pages'))
         self.assertEqual(settings['schema'], 'settings.schema.json')
         properties = json.loads((ROOT / settings['schema']).read_text())['properties']

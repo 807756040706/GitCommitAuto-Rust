@@ -43,7 +43,11 @@ impl Transport {
             if config.model.trim().is_empty() {
                 return Err("请在插件设置中填写 API 模型".into());
             }
-            let secret = format!("api-{backend}");
+            let secret = if config.secret.is_empty() {
+                format!("api-{backend}")
+            } else {
+                config.secret.clone()
+            };
             if !host::secret_is_set(&secret) {
                 return Err("请在插件设置的 API 配置中保存对应的 API Key".into());
             }

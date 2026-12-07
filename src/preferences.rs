@@ -1,7 +1,58 @@
 //! Read the host-native settings. Credentials stay in host secrets.
 use crate::domain::{Config, validate_endpoint};
 use openidea_plugin::{Error, host};
+use serde::Deserialize;
 use std::collections::BTreeMap;
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamedProfile {
+    pub id: String,
+    pub name: String,
+    pub endpoint: String,
+    pub model: String,
+    pub secret: String,
+}
+
+pub fn named_profiles() -> Result<Vec<NamedProfile>, Error> {
+    let raw = host::setting("apiProfiles").unwrap_or_else(|| "[]".into());
+    if raw.len() > 256 * 1024 {
+        return Err("API 配置过大".into());
+    }
+    let profiles: Vec<NamedProfile> = serde_json::from_str(&raw)
+        .map_err(|_| Error::Invalid("API 配置无法识别，原数据未修改".into()))?;
+    if profiles.len() > 128 {
+        return Err("最多保存 128 个 API 配置".into());
+    }
+    let mut ids = std::collections::HashSet::new();
+    for p in &profiles {
+        if p.id.is_empty()
+            || p.id.len() > 64
+            || !p.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || !ids.insert(&p.id)
+            || p.name.trim().is_empty()
+            || p.name.chars().count() > 100
+            || p.name.chars().any(char::is_control)
+            || p.endpoint.len() > 2048
+            || p.model.len() > 256
+            || !(matches!(
+                p.secret.as_str(),
+                "api-openai" | "api-deepseek" | "api-qwen" | "api-custom"
+            ) || p.secret == format!("api-profile-{}", p.id))
+        {
+            return Err("API 配置格式无效，原数据未修改".into());
+        }
+    }
+    Ok(profiles)
+}
+
+pub fn selected_profile() -> Result<NamedProfile, Error> {
+    let id = host::setting_string("selectedApiProfile").unwrap_or_default();
+    named_profiles()?
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or_else(|| Error::Invalid("请先在设置中选择或新增 API 配置".into()))
+}
 
 pub struct Profile {
     pub endpoint: String,
@@ -61,7 +112,12 @@ impl Preferences {
     }
 
     pub fn config(&self, backend: &str) -> Result<Config, Error> {
-        let (model, endpoint) = if backend == "codex" {
+        let mut secret = String::new();
+        let (model, endpoint) = if backend == "api" {
+            let p = selected_profile()?;
+            secret = p.secret;
+            (p.model, complete_endpoint(&p.endpoint)?)
+        } else if backend == "codex" {
             (self.codex_model.clone(), String::new())
         } else {
             let p = self.profiles.get(backend).ok_or("未知 API 配置")?;
@@ -87,10 +143,24 @@ impl Preferences {
                 String::new()
             },
             auto_copy: self.auto_copy,
+            secret,
         })
     }
 }
 
 pub fn load() -> Result<Preferences, Error> {
     Ok(Preferences::native())
+}
+
+/// Accept the base URL used by the IDEA plugin as well as a complete endpoint.
+pub fn complete_endpoint(raw: &str) -> Result<String, Error> {
+    let raw = raw.trim().trim_end_matches('/');
+    validate_endpoint(raw)?;
+    let url = if raw.ends_with("/chat/completions") {
+        raw.to_owned()
+    } else {
+        format!("{raw}/chat/completions")
+    };
+    validate_endpoint(&url)?;
+    Ok(url)
 }

@@ -30,7 +30,6 @@ files = {
     "settings.schema.json": ROOT / "settings.schema.json",
     "dist/plugin.wasm": ROOT / "dist/plugin.wasm",
     "README.md": ROOT / "README.md",
-    "web/settings/index.html": ROOT / "web/settings/index.html",
     "docs/适配方案.md": ROOT / "docs/适配方案.md",
     "docs/适配验证.md": ROOT / "docs/适配验证.md",
     "LICENSE": ROOT / "LICENSE",
@@ -42,7 +41,6 @@ files = {
 icons = [manifest["icon"], *(v["icon"] for v in manifest["contributes"]["views"]),
          *(c["icon"] for c in manifest["contributes"]["commands"] if c.get("icon", "").endswith(".svg"))]
 assert all(icon in files and files[icon].stat().st_size <= 16 * 1024 for icon in icons)
-assert all(d["web"] in files for d in manifest["contributes"]["dialogs"]), "missing dialog asset"
 target = ROOT / "dist" / f"{manifest['id']}-{manifest['version']}.oiplugin"
 with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
     for name, path in sorted(files.items()):

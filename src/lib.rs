@@ -64,137 +64,54 @@ fn save(key: &str, state: &ProjectState) -> Result<(), Error> {
 }
 
 fn configuration(backend: &str, ctx: &Invocation) -> Result<Config, Error> {
-    let (_, key) = project_key(ctx)?;
-    preferences::load(&key)?.config(backend)
+    project_key(ctx)?;
+    preferences::load()?.config(backend)
 }
 fn auto_generate(ctx: &Invocation) -> bool {
-    project_key(ctx)
-        .and_then(|(_, key)| preferences::load(&key))
-        .is_ok_and(|p| p.auto_generate)
+    ctx.project().is_some() && host::setting_bool("autoGenerate").unwrap_or(false)
 }
 
 impl GitCommitTool {
-    fn handle_settings(&mut self, text: &str, ctx: &Invocation) -> Result<(), Error> {
-        use preferences::SettingsEvent;
-        let request = preferences::parse(text)?;
-        let result = (|| -> Result<serde_json::Value, Error> {
-            let (project, key) = project_key(ctx)?;
-            if !matches!(request.event, SettingsEvent::Ready)
-                && request.project.as_deref() != Some(&key)
-            {
-                return Err("项目已切换，请重新打开设置".into());
-            }
-            let mut status = "设置已载入".to_string();
-            match request.event {
-                SettingsEvent::Ready => {}
-                SettingsEvent::Save {
-                    revision,
-                    preferences,
-                } => {
-                    if self.settings_tests.contains_key(&key) {
-                        return Err("请先完成或取消当前项目连接测试，再修改配置".into());
-                    }
-                    preferences::save(&key, &revision, &preferences)?;
-                    status = "已保存当前项目设置".into();
-                    if preferences.auto_generate {
-                        if host::subscribe(EventKind::ActionPerformed).is_err() {
-                            status.push_str("；自动生成需要在权限管理中允许 events.input");
-                        }
-                    } else {
-                        self.auto_pending.remove(&key);
-                        host::cancel_schedule(&format!("auto-{key}"));
-                    }
-                }
-                SettingsEvent::Secret { backend, value } => {
-                    let name = preferences::secret_name(&backend)?;
-                    if value.trim().is_empty()
-                        || value.len() > 8192
-                        || value.chars().any(char::is_control)
-                    {
-                        return Err("请输入有效的 API Key（不能包含换行）".into());
-                    }
-                    host::secret_set(&name, value.trim()).map_err(|_| {
-                        Error::Invalid("密钥未保存，请检查 secrets 权限和系统钥匙串".into())
-                    })?;
-                    status = "密钥已单独保存，其他项目也可使用".into();
-                }
-                SettingsEvent::DeleteSecret { backend } => {
-                    let name = preferences::secret_name(&backend)?;
-                    if host::confirm("移除 API Key", "此密钥由本机项目共用，确定移除？")?
-                    {
-                        host::secret_delete(&name)
-                            .map_err(|_| Error::Invalid("密钥移除失败，请检查权限".into()))?;
-                        status = "密钥已移除".into();
-                    } else {
-                        status = "已取消移除密钥".into();
-                    }
-                }
-                SettingsEvent::Test { backend } => {
-                    if !BACKENDS.contains(&backend.as_str()) {
-                        return Err("未知生成方式".into());
-                    }
-                    if self.settings_tests.contains_key(&key) {
-                        return Err("本项目已有连接测试，请先取消或等待完成".into());
-                    }
-                    let config = preferences::load(&key)?.config(&backend)?;
-                    let task = host::begin_task("Git Commit Tool：测试连接", true);
-                    let transport = Transport::start(
-                        &backend,
-                        &config,
-                        "You are testing a connection. Reply only OK.",
-                        "Reply OK. No project files are needed.",
-                        &project,
-                    )?;
-                    self.settings_tests.insert(
-                        key.clone(),
-                        SettingsTest {
-                            backend: backend.clone(),
-                            task,
-                            transport,
-                            started: Instant::now(),
-                        },
-                    );
-                    if let Err(error) = host::schedule(&format!("settings-test-{key}"), 250) {
-                        self.cancel_settings_test(&key);
-                        return Err(error);
-                    }
-                    status = format!("正在测试 {backend} 连接，仅发送测试文本");
-                    self.settings_test_status(&key, true, &status);
-                }
-                SettingsEvent::CancelTest => {
-                    self.cancel_settings_test(&key);
-                    status = "已取消连接测试".into();
-                }
-                SettingsEvent::Permissions => {
-                    host::open_permissions()?;
-                }
-            }
-            let preferences = preferences::load(&key)?;
-            let secrets: HashMap<_, _> = BACKENDS[1..]
-                .iter()
-                .map(|id| (*id, host::secret_is_set(&format!("api-{id}"))))
-                .collect();
-            Ok(
-                serde_json::json!({"project":key, "preferences":preferences, "revision":preferences.revision()?,
-                "secrets":secrets, "status":status, "testing":self.settings_tests.contains_key(&key)}),
-            )
-        })();
-        // Error replies are independent of a successful settings/storage snapshot.
-        let reply = match result {
-            Ok(data) => serde_json::json!({"client":request.client,"id":request.id,"data":data}),
-            Err(error) => {
-                serde_json::json!({"client":request.client,"id":request.id,"error":error.to_string()})
-            }
-        };
-        host::post_view_message(preferences::VIEW, &reply.to_string())
+    fn test_connection(&mut self, ctx: &Invocation) -> Result<(), Error> {
+        let (project, key) = project_key(ctx)?;
+        if self.settings_tests.contains_key(&key) {
+            return Err("本项目已有连接测试，请先取消或等待完成".into());
+        }
+        let backend = host::setting_string("configuration").unwrap_or_else(|| "codex".into());
+        if !BACKENDS.contains(&backend.as_str()) {
+            return Err("未知生成方式".into());
+        }
+        let config = configuration(&backend, ctx)?;
+        let task = host::begin_task("Git Commit Tool：测试连接", true);
+        let transport = Transport::start(
+            &backend,
+            &config,
+            "You are testing a connection. Reply only OK.",
+            "Reply OK. No project files are needed.",
+            &project,
+        )?;
+        self.settings_tests.insert(
+            key.clone(),
+            SettingsTest {
+                backend: backend.clone(),
+                task,
+                transport,
+                started: Instant::now(),
+            },
+        );
+        if let Err(error) = host::schedule(&format!("settings-test-{key}"), 250) {
+            self.cancel_settings_test(&key);
+            return Err(error);
+        }
+        self.settings_test_status(&key, true, &format!("正在测试 {backend} 连接"));
+        Ok(())
     }
 
-    fn settings_test_status(&self, key: &str, testing: bool, status: &str) {
-        let _ = host::post_view_message(
-            preferences::VIEW,
-            &serde_json::json!({"project": key, "testStatus": status, "testing": testing})
-                .to_string(),
-        );
+    fn settings_test_status(&mut self, key: &str, testing: bool, status: &str) {
+        self.status(key, status);
+        if !testing {
+            host::notify(NotificationLevel::Info, "Git Commit Tool", status);
+        }
     }
 
     fn cancel_settings_test(&mut self, key: &str) {
@@ -460,7 +377,13 @@ impl GitCommitTool {
         match id {
             "generate" => self.generate(ctx, false),
             "regenerate" => self.generate(ctx, true),
-            "settings" => host::reveal_view(preferences::VIEW),
+            "settings" => host::open_settings(None),
+            "test-connection" => self.test_connection(ctx),
+            "cancel-connection-test" => {
+                let (_, key) = project_key(ctx)?;
+                self.cancel_settings_test(&key);
+                Ok(())
+            }
             "permissions" => host::open_permissions(),
             "add" | "detect" | "delete" | "clear" => self.tags(ctx, id),
             "cancel" => {
@@ -619,7 +542,7 @@ impl GitCommitTool {
                 "body": body, "preview": domain::merge_tag(body, &state.selected),
                 "busy": run.is_some(),
                 "status": self.statuses.get(&key).map(String::as_str)
-                    .unwrap_or("准备就绪：选择生成方式和迭代标签")
+                    .unwrap_or_default()
             }
         });
         host::post_view_message(VIEW, &message.to_string())
@@ -670,17 +593,8 @@ impl Views for GitCommitTool {
         Ok(View::new(Body::Html(ui::document(&key))))
     }
     fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
-        if view == preferences::VIEW {
-            return match event {
-                ViewEvent::Message(text) => self.handle_settings(&text, ctx),
-                ViewEvent::Other { kind, .. } if kind == "closed" => {
-                    if let Ok((_, key)) = project_key(ctx) {
-                        self.cancel_settings_test(&key);
-                    }
-                    Ok(())
-                }
-                _ => Ok(()),
-            };
+        if view != VIEW {
+            return Err("未知插件面板".into());
         }
         match event {
             ViewEvent::Message(text) => {

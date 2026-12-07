@@ -13,7 +13,7 @@
   input[type=text] { padding: 3px 7px; min-width: 0; background: var(--openidea-bg-input); }
   #panel { min-height: 580px; height: 100%; display: flex; flex-direction: column; padding: 4px 8px 8px; gap: 8px; }
   .branch { display: flex; align-items: center; gap: 6px; min-height: 24px; }
-  .muted, .hint { color: var(--openidea-fg-muted); }
+  .muted { color: var(--openidea-fg-muted); }
   #branch { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
   .settings { border: 0; padding: 2px 5px; background: transparent; }
   .provider { display: flex; align-items: center; gap: 8px; }
@@ -40,8 +40,8 @@
   .primary:hover:not(:disabled) { background: var(--openidea-accent); filter: brightness(1.1); }
   .generate { display: inline-flex; align-items: center; gap: 5px; }
   .generate svg { width: 18px; height: 18px; }
-  .hint { font-size: 11px; line-height: 1.5; margin: 0; }
   #status { border-top: 1px solid var(--openidea-border); padding-top: 7px; min-height: 25px; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+  #status:empty { display: none; }
   #status.error { color: var(--openidea-danger); }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) { button { transition: none; } button:active:not(:disabled) { transform: none; } }
@@ -66,7 +66,6 @@
       <div class="row"><span class="spacer"></span><button data-action="copy">复制</button><button data-action="apply" class="primary">填入提交信息</button></div>
     </fieldset>
   </div>
-  <p class="hint">仅分析 Commit 面板勾选的变更。检查消息后，在 Commit 面板提交。</p>
   <div id="status" role="status" aria-live="polite">正在加载…</div><button id="reconnect" hidden>重新连接面板</button>
 </main>
 <script>

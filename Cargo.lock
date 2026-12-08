@@ -102,7 +102,7 @@ dependencies = [
 
 [[package]]
 name = "git-commit-auto"
-version = "0.3.1"
+version = "1.0.0"
 dependencies = [
  "openidea-plugin",
  "serde",

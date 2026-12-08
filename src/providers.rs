@@ -1,4 +1,4 @@
-use crate::domain::{Config, MAX_MESSAGE, validate_endpoint};
+use crate::domain::{Config, MAX_MESSAGE, validate_api_key, validate_endpoint};
 use openidea_plugin::{Error, HttpRequest, host};
 use serde_json::{Value, json};
 
@@ -47,13 +47,8 @@ impl Transport {
             if candidate_key.is_none() && !host::secret_is_set(&secret) {
                 return Err("请在插件设置的 API 配置中保存对应的 API Key".into());
             }
-            if candidate_key.is_some_and(|key| {
-                key.is_empty()
-                    || key.len() > 8192
-                    || key.chars().any(char::is_control)
-                    || key.contains("{{")
-            }) {
-                return Err("API Key 格式无效".into());
+            if let Some(key) = candidate_key {
+                validate_api_key(key)?;
             }
             let authorization = candidate_key.map_or_else(
                 || format!("Bearer {{{{secret:{secret}}}}}"),

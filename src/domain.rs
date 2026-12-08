@@ -173,6 +173,15 @@ pub fn request_hash(draft: &CommitDraft, config: &Config, backend: &str) -> Stri
     )
 }
 
+/// Local header-format checks shared by saving and making API requests.
+pub fn validate_api_key(key: &str) -> Result<(), Error> {
+    if key.is_empty() || key.len() > 8192 || key.chars().any(char::is_control) || key.contains("{{")
+    {
+        return Err("API Key 格式无效".into());
+    }
+    Ok(())
+}
+
 pub fn validate_endpoint(endpoint: &str) -> Result<(), Error> {
     let u = url::Url::parse(endpoint).map_err(|_| Error::Invalid("API 地址不是有效 URL".into()))?;
     let local = matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));

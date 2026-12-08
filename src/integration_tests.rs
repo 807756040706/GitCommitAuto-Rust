@@ -1844,3 +1844,121 @@ fn native_api_authorization_probe_has_no_credentials_and_does_not_validate_model
     );
     assert_eq!(h.requests().len(), n);
 }
+
+fn settings_local_save_request(base: &str) -> serde_json::Value {
+    let mut request = settings_save_request(base);
+    request["action"] = serde_json::json!("saveProfile");
+    request
+}
+
+#[test]
+fn settings_plain_save_creates_and_updates_without_network_or_key_echo() {
+    let h = setup();
+    h.declare_secret("key-000");
+    h.on_fetch(|_| panic!("Save must not contact the API"));
+    let mut p = GitCommitAuto::default();
+    let snapshot = settings_request(&mut p, &h, serde_json::json!({"action":"load"}));
+    let saved = settings_request(
+        &mut p,
+        &h,
+        settings_local_save_request(snapshot["base"].as_str().unwrap()),
+    );
+    assert!(saved["error"].is_null(), "{saved}");
+    let profile = preferences::named_profiles().unwrap().remove(0);
+    assert!(host::secret_is_set(&profile.secret));
+    let mut edit = settings_local_save_request(saved["base"].as_str().unwrap());
+    edit["profile"]["id"] = serde_json::json!(profile.id);
+    edit["profile"]["key"] = serde_json::json!("");
+    edit["profile"]["model"] = serde_json::json!(" updated-model ");
+    edit["options"]["autoCopy"] = serde_json::json!(true);
+    let updated = settings_request(&mut p, &h, edit);
+    assert!(updated["error"].is_null(), "{updated}");
+    let profiles = preferences::named_profiles().unwrap();
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].model, "updated-model");
+    assert_eq!(profiles[0].secret, profile.secret);
+    assert_eq!(settings::boolean("autoCopy"), Some(true));
+    assert!(h.requests().is_empty());
+    assert!(!h.timers().keys().any(|s| s.starts_with("settings-save-")));
+    assert!(
+        h.storage()
+            .values()
+            .all(|s| !s.contains("candidate-test-key"))
+    );
+    assert!(
+        h.view_messages()
+            .iter()
+            .all(|(_, s)| !s.contains("candidate-test-key"))
+    );
+}
+
+#[test]
+fn settings_plain_save_rejects_invalid_local_inputs_before_writes() {
+    for (field, value) in [
+        ("key", "".to_owned()),
+        ("key", "a\r\nb".into()),
+        ("key", "{{secret:other}}".into()),
+        ("key", "x".repeat(8193)),
+        ("endpoint", "https://user:pass@example.com/v1".into()),
+        ("endpoint", "http://example.com/v1".into()),
+        ("name", " ".into()),
+        ("model", "".into()),
+        ("id", "unknown-profile".into()),
+    ] {
+        let h = setup();
+        h.declare_secret("key-000");
+        h.on_fetch(|_| panic!("invalid inputs must not reach the network"));
+        let mut p = GitCommitAuto::default();
+        let snapshot = settings_request(&mut p, &h, serde_json::json!({"action":"load"}));
+        let before = h.storage();
+        let mut request = settings_local_save_request(snapshot["base"].as_str().unwrap());
+        request["profile"][field] = serde_json::json!(value);
+        let response = settings_request(&mut p, &h, request);
+        assert!(response["error"].is_string(), "accepted invalid {field}");
+        assert_eq!(h.storage(), before);
+        assert!(!host::secret_is_set("key-000"));
+        assert!(h.requests().is_empty());
+    }
+}
+
+#[test]
+fn settings_plain_save_rejects_stale_or_closed_sessions() {
+    for closed in [false, true] {
+        let h = setup();
+        h.declare_secret("key-000");
+        let mut p = GitCommitAuto::default();
+        let snapshot = settings_request(&mut p, &h, serde_json::json!({"action":"load"}));
+        if closed {
+            settings_request(&mut p, &h, serde_json::json!({"action":"cancel"}));
+        } else {
+            set_global("customPrompt", r#""changed in another window""#);
+        }
+        let before = h.storage();
+        let response = settings_request(
+            &mut p,
+            &h,
+            settings_local_save_request(snapshot["base"].as_str().unwrap()),
+        );
+        assert!(response["error"].is_string());
+        assert_eq!(h.storage(), before);
+        assert!(!host::secret_is_set("key-000"));
+        assert!(h.requests().is_empty());
+    }
+}
+
+#[test]
+fn settings_plain_save_keychain_failure_preserves_configuration() {
+    let h = setup(); // No declared credential slots: the keychain write must fail.
+    h.on_fetch(|_| panic!("Save must not contact the API"));
+    let mut p = GitCommitAuto::default();
+    let snapshot = settings_request(&mut p, &h, serde_json::json!({"action":"load"}));
+    let before = h.storage();
+    let response = settings_request(
+        &mut p,
+        &h,
+        settings_local_save_request(snapshot["base"].as_str().unwrap()),
+    );
+    assert!(response["error"].is_string());
+    assert_eq!(h.storage(), before);
+    assert!(!host::secret_is_set("key-000"));
+}

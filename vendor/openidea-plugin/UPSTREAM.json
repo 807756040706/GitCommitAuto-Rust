@@ -1,0 +1,251 @@
+{
+  "repository": "https://github.com/l0ng-ai/openidea",
+  "tag": "v0.1.58",
+  "path": "sdk/rust/openidea-plugin",
+  "files": [
+    {
+      "path": "src/commit.rs",
+      "git_blob_sha1": "2c2d5a87098b0ba0c8fbbd0be164af0cd0fdec9c"
+    },
+    {
+      "path": "src/details.rs",
+      "git_blob_sha1": "bf6806ec96ba9fc24ef1c5bd6bb6cf3e55f5a63a"
+    },
+    {
+      "path": "src/diagnostics.rs",
+      "git_blob_sha1": "06b9a6e10443a1c48e57a04dfd692b97f859409c"
+    },
+    {
+      "path": "src/endpoints.rs",
+      "git_blob_sha1": "777dd5c54b6cf2e97bb6ea59db6c070cf2b5307d"
+    },
+    {
+      "path": "src/execution.rs",
+      "git_blob_sha1": "97a341e01b595bc6cf8012f6d9268f75cdd95efc"
+    },
+    {
+      "path": "src/file_actions.rs",
+      "git_blob_sha1": "7ec6dd9dd37cf6e17d4394f912dfae43044ca8db"
+    },
+    {
+      "path": "src/host.rs",
+      "git_blob_sha1": "83a22be0a16b6d9aff8b7408eb6aa29968b4bb29"
+    },
+    {
+      "path": "src/hover.rs",
+      "git_blob_sha1": "0c2647d4d4de4b94b42f370d5866e0fbe052630f"
+    },
+    {
+      "path": "src/indexing.rs",
+      "git_blob_sha1": "bb55b9272c9ba269277582116bd2b54ecb582993"
+    },
+    {
+      "path": "src/inlay_hints.rs",
+      "git_blob_sha1": "c9febbf445372c07f5fdb24011cc1bf891049d0e"
+    },
+    {
+      "path": "src/language_features.rs",
+      "git_blob_sha1": "7b1c2396270e2638e85aac454d6b8b07d662e0a1"
+    },
+    {
+      "path": "src/lib.rs",
+      "git_blob_sha1": "5e1333b8c0af320540884d5981af8efdffa9d491"
+    },
+    {
+      "path": "src/mock.rs",
+      "git_blob_sha1": "a48de5d2a0c5f7356140fa70d25a252ae3c15209"
+    },
+    {
+      "path": "src/project_view.rs",
+      "git_blob_sha1": "9c7985d5dd98d6047505575ab0b98191167fdbdb"
+    },
+    {
+      "path": "src/providers.rs",
+      "git_blob_sha1": "f770582596e92595923ed04b0ebe9f0e123012b6"
+    },
+    {
+      "path": "src/search.rs",
+      "git_blob_sha1": "3d6921a313ffecb61c49bda7e1548eee40594850"
+    },
+    {
+      "path": "src/semantic_tokens.rs",
+      "git_blob_sha1": "b61387dc205934c2138a09d8a53ae0794728e3d1"
+    },
+    {
+      "path": "src/sse.rs",
+      "git_blob_sha1": "aba451aaa383d2b0a2705642cfccdaaf6f3f0854"
+    },
+    {
+      "path": "src/syntax.rs",
+      "git_blob_sha1": "74e860a93e91928fe0d2ca9b529d5ac2cd575013"
+    },
+    {
+      "path": "src/syntax_decorations.rs",
+      "git_blob_sha1": "7b6d6ca9850f3395588b185fdffb9f2403166f57"
+    },
+    {
+      "path": "src/text.rs",
+      "git_blob_sha1": "f18a693e286c03c169c82eb431ba299ae15b1bb3"
+    },
+    {
+      "path": "src/types.rs",
+      "git_blob_sha1": "b68a4ab298ebf0db1d8c3d801ea8a56436d88826"
+    },
+    {
+      "path": "src/views.rs",
+      "git_blob_sha1": "a9b8264dfe16829c45f1fe5fbba693c0f53a2d3d"
+    },
+    {
+      "path": "wit/agents.wit",
+      "git_blob_sha1": "86684d3f78ad426217fab6e8e650cabd48eb4d8f"
+    },
+    {
+      "path": "wit/commit.wit",
+      "git_blob_sha1": "20426a680d944d5788ed24e8fbc4cfb660d4c339"
+    },
+    {
+      "path": "wit/completion-list.wit",
+      "git_blob_sha1": "e6bba755cb06313beeef168334d5505a9af13bd4"
+    },
+    {
+      "path": "wit/completion-resolve.wit",
+      "git_blob_sha1": "c1201d37ecac014e0a94baa7666cfbfbed3a11d5"
+    },
+    {
+      "path": "wit/database.wit",
+      "git_blob_sha1": "d81f760b981341da274607f901f118faf37dbf9f"
+    },
+    {
+      "path": "wit/decorations.wit",
+      "git_blob_sha1": "419331a8787eabd1c391b68746e5c28100e2a90a"
+    },
+    {
+      "path": "wit/details.wit",
+      "git_blob_sha1": "1bedc44ba0e9ab345fb37c1685f8c2c8c8287813"
+    },
+    {
+      "path": "wit/diagnostics.wit",
+      "git_blob_sha1": "ee9d420d8314bbc0a0aebf6629f442ed9833f810"
+    },
+    {
+      "path": "wit/endpoints.wit",
+      "git_blob_sha1": "ebf7647e012032d250db9ea18c25de043b3946a8"
+    },
+    {
+      "path": "wit/events.wit",
+      "git_blob_sha1": "87097f2191ed41e23e7ede032dade5cbfa161a6d"
+    },
+    {
+      "path": "wit/exports.wit",
+      "git_blob_sha1": "d352203adc82a8cad6952d050f8de5e59af6a8ac"
+    },
+    {
+      "path": "wit/extensions.wit",
+      "git_blob_sha1": "3492888e1c348e819b5f249fbc5e4e067ed381e8"
+    },
+    {
+      "path": "wit/file-actions.wit",
+      "git_blob_sha1": "d386fe7bb7100d31397ce852791c48496fa5a73e"
+    },
+    {
+      "path": "wit/fs.wit",
+      "git_blob_sha1": "ecd6cb941188b698f6f8aabdd914b04c22af3719"
+    },
+    {
+      "path": "wit/host.wit",
+      "git_blob_sha1": "98b9f5665e1ce6c5d092d90342f0f2aa8cdebc46"
+    },
+    {
+      "path": "wit/hover-actions.wit",
+      "git_blob_sha1": "b7f3fa778ea095c414c47b800e11872e38e805ae"
+    },
+    {
+      "path": "wit/hover.wit",
+      "git_blob_sha1": "726313f77cbe62759d7ba616e2a9dfd2da7bb123"
+    },
+    {
+      "path": "wit/indexing.wit",
+      "git_blob_sha1": "1c1bfe960b619e65763c91d80c8507771ebb9b95"
+    },
+    {
+      "path": "wit/injections.wit",
+      "git_blob_sha1": "e2c79c58b137ab3b60c5a6917a5d1dbc6900e3d2"
+    },
+    {
+      "path": "wit/inlay.wit",
+      "git_blob_sha1": "78e483cd337a16cdfc9c55bdf452c09055b1aa6c"
+    },
+    {
+      "path": "wit/io.wit",
+      "git_blob_sha1": "77f41019cffa071e939a768f5bebdbc1bac47d73"
+    },
+    {
+      "path": "wit/language-features.wit",
+      "git_blob_sha1": "9abd049e426628cfd8f130ddf861e1289cd0176c"
+    },
+    {
+      "path": "wit/mcp.wit",
+      "git_blob_sha1": "e2a6f0d65d9502b07d69597698bca8c7046154ca"
+    },
+    {
+      "path": "wit/plugin.wit",
+      "git_blob_sha1": "69ae30a67654d67bd99294b44b1a76f8035324c1"
+    },
+    {
+      "path": "wit/project-view.wit",
+      "git_blob_sha1": "87259589638e406e57973ca5a3e87087a08b3672"
+    },
+    {
+      "path": "wit/providers.wit",
+      "git_blob_sha1": "245f2c6d51fdfce7999e326cef4ab1b756f8193b"
+    },
+    {
+      "path": "wit/rename.wit",
+      "git_blob_sha1": "20b807032a87fa721d5935d11b2f736caaac7269"
+    },
+    {
+      "path": "wit/run-targets.wit",
+      "git_blob_sha1": "1b51595a551300cc9d521a03047a6345e5f70cd7"
+    },
+    {
+      "path": "wit/run.wit",
+      "git_blob_sha1": "33f1dc3b35ca8d62586386ec45c959222d1389fc"
+    },
+    {
+      "path": "wit/search.wit",
+      "git_blob_sha1": "f5148ed49fdd725f5cf4411b640b684ad3affb85"
+    },
+    {
+      "path": "wit/semantic.wit",
+      "git_blob_sha1": "3829da74b1f8f99bf1f150c50f45abf3b4efb194"
+    },
+    {
+      "path": "wit/syntax-decorations.wit",
+      "git_blob_sha1": "84018b27a765cfad819abaf160a2de296c0830bc"
+    },
+    {
+      "path": "wit/types.wit",
+      "git_blob_sha1": "285966098d8fc5c98925cff27975eaa7d0d425be"
+    },
+    {
+      "path": "wit/views.wit",
+      "git_blob_sha1": "30f100b9880db28764eba427df3d8a05f574e645"
+    },
+    {
+      "path": "wit/workspace.wit",
+      "git_blob_sha1": "04e9527de1c669be5bb4a0b3f5d5351d70fb79ce"
+    },
+    {
+      "path": "Cargo.lock",
+      "git_blob_sha1": "a9bbd3fcf7a4a5ed35a7e7cd72ddf1d21b8ce915"
+    },
+    {
+      "path": "Cargo.toml",
+      "git_blob_sha1": "1a4e42ad2c238ccae1f05487cf6f7b4c873bb277"
+    },
+    {
+      "path": "README.md",
+      "git_blob_sha1": "8f2aea016b878c7fd68cbe5e0d41a3a3adf4bc09"
+    }
+  ]
+}

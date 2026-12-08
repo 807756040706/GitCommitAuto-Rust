@@ -1,0 +1,24 @@
+[package]
+name = "git-commit-tool"
+version = "0.3.0"
+edition = "2024"
+license = "MIT"
+description = "Git Commit Auto for standard OpenIDEA: custom APIs and global iteration tags"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+openidea-plugin = { path = "vendor/openidea-plugin" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+url = "2"
+
+[dev-dependencies]
+wasmparser = "0.262"
+
+[profile.release]
+lto = true
+opt-level = "s"
+strip = true

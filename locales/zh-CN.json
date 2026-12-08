@@ -1,0 +1,11 @@
+{
+  "Git Commit Auto: Generate commit message": "Git Commit Auto: 生成提交信息",
+  "Git Commit Auto: Open settings": "Git Commit Auto: 打开设置",
+  "Git Commit Auto: Manage permissions": "Git Commit Auto: 管理权限",
+  "Git Commit Auto: Cancel generation": "Git Commit Auto: 取消生成",
+  "Git Commit Auto: Test current configuration": "Git Commit Auto: 测试当前配置连接",
+  "Git Commit Auto: Cancel connection test": "Git Commit Auto: 取消连接测试",
+  "Commit messages with custom APIs, global iteration tags and draft protection.": "自定义 API 提交信息生成，全局共享迭代标签，草稿保护。",
+  "Git Commit Auto — Settings": "Git Commit Auto — 设置",
+  "Clear Git Commit Auto preview after a successful commit": "提交成功后清空 Git Commit Auto 预览"
+}

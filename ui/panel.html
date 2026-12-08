@@ -1,0 +1,288 @@
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0 !important; font-size: 12px; background: var(--openidea-bg); }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button, select, input[type=text] { border: 1px solid var(--openidea-border); border-radius: 3px; background: var(--openidea-bg-elevated); min-height: 26px; }
+  button { padding: 3px 9px; cursor: pointer; white-space: nowrap;  }
+  button:hover:not(:disabled) { background: var(--openidea-bg-hover); }
+  button:active:not(:disabled) { background: var(--openidea-bg-selected); }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 2px solid var(--openidea-focus-ring, var(--openidea-accent)); outline-offset: 1px; }
+  input[type=radio] { accent-color: var(--openidea-accent); flex-shrink: 0; }
+  input[type=text] { padding: 3px 7px; min-width: 0; background: var(--openidea-bg-input); }
+  #panel { min-height: 580px; height: 100%; display: flex; flex-direction: column; padding: 0; gap: 0; position: relative; }
+  .branch { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 4px; }
+  .muted { color: var(--openidea-fg-muted); }
+  #branch { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .settings { border: 0; padding: 2px 5px; background: transparent; }
+  .sections { display: grid; grid-template-rows: minmax(142px,.35fr) 3px minmax(150px,.4225fr) 3px minmax(100px,.2275fr); flex: 1; min-height: 447px; }
+  fieldset { margin: 0; padding: 2px 4px 4px; min-width: 0; min-height: 0; border: 1px solid var(--openidea-border); display: flex; flex-direction: column; gap: 2px; }
+  legend { padding: 0 2px; }
+  .splitter { cursor: row-resize; touch-action: none; background: var(--openidea-border); }
+  .splitter:hover, .splitter:focus-visible { background: var(--openidea-accent); opacity: .6; }
+  .row { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+  .row .spacer { flex: 1; }
+  #tags { flex: 1; min-height: 34px; overflow: auto; margin: 0 -4px; }
+  .tag { display: flex; align-items: center; min-height: 30px; padding: 0 6px 0 10px; }
+  .tag:hover { background: var(--openidea-bg-hover); }
+  .tag.selected { background: var(--openidea-bg-selected); background: color-mix(in srgb, var(--openidea-accent) 22%, var(--openidea-bg)); }
+  .tag label { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; cursor: pointer; padding: 5px 0; overflow-wrap: anywhere; }
+  .tag input { margin: 0; appearance: none; width: 11px; height: 11px; border: 1.5px solid var(--openidea-fg-muted); border-radius: 50%; }
+  .tag input:checked { background: var(--openidea-accent); border-color: var(--openidea-accent); }
+  .tag.selected label { color: var(--openidea-accent); font-weight: 600; }
+  .tag-delete { visibility: hidden; border: 0; background: transparent; color: var(--openidea-fg-muted); font-size: 11px; min-height: 20px; padding: 2px 6px; }
+  .tag.selected .tag-delete { visibility: visible; }
+  .tag-delete:hover:not(:disabled) { color: var(--openidea-danger); background: transparent; }
+  .add-row { display: flex; gap: 5px; }
+  #new-tag { flex: 1; width: 0; }
+  textarea { display: block; width: 100%; flex: 1; min-height: 48px; resize: none; padding: 0; border: 0; border-radius: 0; background: var(--openidea-bg-input); line-height: 1.4; overflow-wrap: anywhere; font-family: var(--openidea-font-mono, monospace); font-size: 12px; }
+  #preview { background: var(--openidea-bg-input); }
+  .actions { flex-wrap: nowrap; padding: 2px 0; min-height: 30px; }
+  .actions button { min-width: 72px; min-height: 24px; padding: 2px 8px; }
+  .add-row button { min-width: 72px; }
+  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #status.visible { bottom: 34px; left: 4px; right: 4px; width: auto; height: auto; clip-path: none; padding: 6px; background: var(--openidea-bg-elevated); color: var(--openidea-fg); border: 1px solid var(--openidea-border); overflow-wrap: anywhere; z-index: 1; pointer-events: none; }
+  #status.error { color: var(--openidea-danger); }
+  [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) { button { transition: none; } button:active:not(:disabled) { transform: none; } }
+</style>
+<main id="panel" aria-label="Git Commit Auto">
+  <div class="branch"><span class="muted">当前分支：</span><strong id="branch">—</strong><button class="settings" data-action="settings" title="插件设置" aria-label="插件设置">设置</button></div>
+  <div class="sections" id="sections">
+    <fieldset><legend>标签</legend>
+      <div id="tags" role="radiogroup" aria-label="迭代标签"></div>
+      <form id="add-form" class="add-row"><input id="new-tag" type="text" placeholder="输入标签名称..." aria-label="标签名称" autocomplete="off"><button id="add" type="submit">添加</button></form>
+    </fieldset>
+    <div class="splitter" role="separator" aria-orientation="horizontal" aria-label="调整标签区域高度" tabindex="0" data-split="0"></div>
+    <fieldset><legend>不拼接标签</legend>
+      <div class="row actions"><button data-action="generate" title="分析勾选变更，生成提交信息">生成 Commit 信息</button><button data-action="cancel" hidden>取消生成</button><span class="spacer"></span><button data-action="copy-body" title="复制不带标签的正文">复制</button><button data-action="apply-body" title="将不带标签的正文填入 Commit 窗口">提交</button></div>
+      <textarea id="body" aria-label="不拼接标签的提交信息" placeholder="生成后可在这里编辑提交信息" spellcheck="false"></textarea>
+    </fieldset>
+    <div class="splitter" role="separator" aria-orientation="horizontal" aria-label="调整预览区域高度" tabindex="0" data-split="1"></div>
+    <fieldset><legend>拼接标签</legend>
+      <textarea id="preview" aria-label="提交信息预览" placeholder="提交信息" readonly></textarea>
+      <div class="row actions"><span class="spacer"></span><button data-action="copy" title="复制预览内容">复制</button><button data-action="apply" title="将预览内容填入 Commit 窗口">提交</button></div>
+    </fieldset>
+  </div>
+  <div id="status" role="status" aria-live="polite">正在加载…</div><button id="reconnect" hidden>重新连接面板</button>
+</main>
+<script>
+(() => {
+  'use strict';
+  const project = '__PROJECT_KEY__';
+  let translations = {}, locale = '';
+  const originals = new WeakMap();
+  const t = text => translations[text] || text;
+  function translate(s) {
+    if (locale === s.locale) return;
+    locale = s.locale; translations = s.translations || {}; document.documentElement.lang = locale;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n; n = walker.nextNode();) {
+      if (n.parentElement.closest('script,style,#tags,#branch,#status,textarea')) continue;
+      const original = originals.get(n) || n.textContent; originals.set(n,original);
+      const key = original.trim(); if (key) n.textContent = original.replace(key,t(key));
+    }
+    for (const el of document.querySelectorAll('[title],[placeholder],[aria-label]')) {
+      if (el.closest('#tags,#branch')) continue;
+      for (const attr of ['title','placeholder','aria-label']) {
+        if (!el.hasAttribute(attr)) continue;
+        const data = 'original-' + attr;
+        const original = el.getAttribute('data-'+data) || el.getAttribute(attr);
+        el.setAttribute('data-'+data,original); el.setAttribute(attr,t(original));
+      }
+    }
+    for (const button of document.querySelectorAll('[data-action=copy],[data-action=copy-body]')) button.textContent=t(button.copyFeedback?'已复制':'复制');
+    for (const [tag,row] of tagRows) { const button=row.querySelector('button'); button.textContent=t('删除'); button.setAttribute('aria-label',t('删除')+' '+tag); }
+  }
+  const client = [...crypto.getRandomValues(new Uint32Array(4))].join('-');
+  const $ = id => document.getElementById(id);
+  let state, epoch, serial = 0, nextId = 0, working = false, freezeEditor = false, dirty = false, editRevision = 0, saveTimer;
+  let tagSignature = '', lastError = '', statusText = '';
+  let statusTimer;
+  const tagRows = new Map();
+  const retiredEpochs = new Set();
+  const pending = new Map();
+  function request(event) {
+    if (typeof event.value === 'string' && new TextEncoder().encode(event.value).length > 32768) {
+      return Promise.reject(new Error(t('内容超过 32 KiB，请缩短后重试；标签最多 50 个字符')));
+    }
+    return new Promise((resolve, reject) => {
+      const id = ++nextId;
+      const timer = setTimeout(() => {
+        pending.delete(id); $('reconnect').hidden = false;
+        reject(new Error(t('未收到宿主回复，操作结果未知。请重新连接并检查结果；不会自动重试操作。')));
+      }, 60000);
+      pending.set(id, { resolve, reject, timer });
+      try { openidea.postMessage(JSON.stringify({ project, client, id, event })); }
+      catch (e) { clearTimeout(timer); pending.delete(id); reject(e); }
+    });
+  }
+  function preview() {
+    let body = $('body').value.trim();
+    while (/^\[[^\]\n]*\]/.test(body)) body = body.replace(/^\[[^\]\n]*\]\s*/, '');
+    setPreview(body && state?.mergeTag && state?.selected ? `[${state.selected}] ${body}` : body);
+  }
+  function setPreview(value) {
+    const el = $('preview');
+    if (el.value !== value) {
+      const top = el.scrollTop, left = el.scrollLeft;
+      el.value = value; el.scrollTop = top; el.scrollLeft = left;
+    }
+  }
+  function setDisabled(el, value) {
+    if (el.disabled !== !!value) el.disabled = !!value;
+    const blocked = value || working;
+    if (el.getAttribute('aria-disabled') !== String(!!blocked)) el.setAttribute('aria-disabled', String(!!blocked));
+  }
+  function announce(text, error, repeat = false) {
+    if (repeat || text !== statusText || $('status').classList.contains('error') !== error) {
+      statusText = text; clearTimeout(statusTimer);
+      $('status').textContent = text;
+      $('status').classList.toggle('error', error);
+      $('status').classList.toggle('visible', !!text);
+      if (text && !error) statusTimer = setTimeout(() => $('status').classList.remove('visible'), 5000);
+    }
+  }
+  function controls() {
+    const locked = !state || state.busy;
+    for (const el of document.querySelectorAll('button, #new-tag, input[type=radio]')) setDisabled(el, locked);
+    $('body').readOnly = !state || state.busy || (working && freezeEditor);
+    setDisabled($('reconnect'), working);
+    if (!state) {
+      announce(lastError || t('正在加载…'), !!lastError);
+      $('reconnect').hidden = !lastError;
+      return;
+    }
+    for (const el of document.querySelectorAll('[data-action]')) {
+      const a = el.dataset.action;
+      if (a === 'cancel') { el.hidden = !state.busy; setDisabled(el, !state.busy); }
+      if (a === 'generate' || a === 'regenerate') el.hidden = state.busy;
+      if (['copy', 'copy-body', 'apply', 'apply-body'].includes(a)) setDisabled(el, locked || !($('body').value.trim()));
+    }
+    announce(lastError || (dirty ? t('正文尚未保存') : state.status), !!lastError);
+  }
+  function update(s) {
+    translate(s);
+    state = s;
+    if ($('branch').textContent !== s.branch) $('branch').textContent = s.branch;
+    $('branch').title = s.branch;
+    const signature = JSON.stringify(s.tags);
+    if (signature !== tagSignature) {
+      tagSignature = signature;
+      for (const [tag, row] of tagRows) {
+        if (!s.tags.includes(tag)) { row.remove(); tagRows.delete(tag); }
+      }
+      s.tags.forEach((tag, index) => {
+        let row = tagRows.get(tag);
+        if (!row) {
+          row = document.createElement('div'); row.className = 'tag';
+          const label = document.createElement('label');
+          const radio = document.createElement('input'); radio.type = 'radio'; radio.name = 'tag'; radio.value = tag;
+          radio.addEventListener('click', e => { if (working) e.preventDefault(); });
+          radio.addEventListener('change', () => {
+            if (working) { update(state); return; }
+            transact(async () => { await flushBody(); await request({type:'field', field:'tag', value:tag}); });
+          });
+          const text = document.createElement('span'); text.textContent = tag;
+          const remove = document.createElement('button'); remove.className = 'tag-delete'; remove.textContent = t('删除');
+          remove.setAttribute('aria-label', `${t('删除')} ${tag}`);
+          remove.addEventListener('click', () => transact(async () => {
+            await flushBody(); await request({type:'deleteTag', value:tag});
+          }));
+          label.append(radio, text); row.append(label, remove); tagRows.set(tag, row);
+        }
+        if ($('tags').children[index] !== row) $('tags').insertBefore(row, $('tags').children[index] || null);
+      });
+    }
+    for (const [tag, row] of tagRows) {
+      const selected = tag === s.selected;
+      row.querySelector('input').checked = selected; row.classList.toggle('selected', selected);
+      row.querySelector('button').tabIndex = selected ? 0 : -1;
+    }
+    // A slow response must never overwrite text typed after its request.
+    if (!dirty && $('body').value !== s.body) $('body').value = s.body;
+    if (dirty) preview(); else setPreview(s.preview);
+    controls();
+  }
+  openidea.onMessage(text => {
+    let message; try { message = JSON.parse(text); } catch { return; }
+    if (message.project !== project) return;
+    if (message.state) {
+      if (message.epoch !== epoch && !retiredEpochs.has(message.epoch)) {
+        if (epoch !== undefined) retiredEpochs.add(epoch);
+        epoch = message.epoch; serial = 0;
+      }
+      if (message.epoch !== epoch) return;
+      if (message.serial > serial) { serial = message.serial; update(message.state); }
+    }
+    if (message.stream && state?.busy && message.epoch === epoch && message.serial > serial) {
+      serial = message.serial;
+      update({...state, body:message.stream.body, preview:message.stream.preview});
+    }
+    if (message.client !== client) return;
+    const waiter = pending.get(message.id);
+    if (waiter) { clearTimeout(waiter.timer); pending.delete(message.id); message.error ? waiter.reject(new Error(message.error)) : waiter.resolve(message); }
+  });
+  async function flushBody() {
+    clearTimeout(saveTimer);
+    while (dirty) {
+      const revision = editRevision;
+      await request({type:'field', field:'body', value:$('body').value});
+      if (revision === editRevision) { dirty = false; update(state); }
+    }
+  }
+  async function transact(work, freeze = true) {
+    if (working) return;
+    working = true; freezeEditor = freeze; lastError = ''; controls();
+    try {
+      await work();
+      // A new user action can return the same warning after the previous toast expired.
+      if (state && !dirty) announce(state.status, false, true);
+    } catch (e) { lastError = e.message; }
+    finally { working = false; if (state) update(state); else controls(); }
+  }
+  $('body').addEventListener('input', () => {
+    dirty = true; editRevision++; preview(); controls(); clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => { if (!working) transact(flushBody, false); }, 300);
+  });
+  $('add-form').addEventListener('submit', e => {
+    e.preventDefault(); const value = $('new-tag').value;
+    transact(async () => { await flushBody(); await request({type:'addTag', value}); if ($('new-tag').value === value) $('new-tag').value = ''; });
+  });
+  $('reconnect').addEventListener('click', () => transact(async () => {
+    await request({type:'ready'}); $('reconnect').hidden = true;
+  }));
+  for (const button of document.querySelectorAll('[data-action]')) button.addEventListener('click', () => transact(async () => {
+    if (button.dataset.action !== 'cancel') await flushBody();
+    await request({type:'action', action:button.dataset.action});
+    if (button.dataset.action.startsWith('copy')) {
+      button.copyFeedback = true; button.textContent = t('已复制');
+      clearTimeout(button.feedbackTimer);
+      button.feedbackTimer = setTimeout(() => { button.copyFeedback = false; button.textContent = t('复制'); }, 1200);
+    }
+  }));
+  const sections = $('sections');
+  function resize(index, delta, heights) {
+    const min = [142,150,100], total = heights[index] + heights[index+1];
+    heights[index] = Math.max(min[index], Math.min(total-min[index+1], heights[index]+delta));
+    heights[index+1] = total-heights[index];
+    sections.style.gridTemplateRows = `${heights[0]}fr 3px ${heights[1]}fr 3px ${heights[2]}fr`;
+  }
+  for (const splitter of document.querySelectorAll('.splitter')) {
+    const heights = () => [...sections.querySelectorAll('fieldset')].map(el => el.getBoundingClientRect().height);
+    const index = Number(splitter.dataset.split);
+    splitter.addEventListener('keydown', e => { if (['ArrowUp','ArrowDown'].includes(e.key)) { e.preventDefault(); resize(index, e.key === 'ArrowUp' ? -10 : 10, heights()); } });
+    splitter.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault(); splitter.setPointerCapture(e.pointerId);
+      const y = e.clientY, initial = heights();
+      const move = ev => resize(index, ev.clientY-y, [...initial]);
+      const end = () => { splitter.removeEventListener('pointermove', move); splitter.removeEventListener('lostpointercapture', end); };
+      splitter.addEventListener('pointermove', move); splitter.addEventListener('lostpointercapture', end);
+    });
+  }
+  controls();
+  transact(() => request({type:'ready'}));
+})();
+</script>

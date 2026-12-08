@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh"><meta charset="utf-8"><title>GitCommitTool UI regression</title>
+<style>body{font:14px system-ui}iframe{width:340px;height:760px;border:1px solid #ddd}pre{white-space:pre-wrap}</style>
+<pre id="result">Running…</pre><iframe title="实际插件面板测试"></iframe>
+<script>
+// A mock of the documented host bridge, running the real panel source in a browser.
+// No model requests, clipboard writes or real Git mutations are made here.
+function bridge(initialError) {
+  const realTimer = window.setTimeout;
+  window.setTimeout = (fn, ms, ...args) => realTimer(fn, ms === 60000 ? 300 : ms, ...args);
+  let receive;
+  window.testHost = {
+    delay: 5, drop: false, calls: [], epoch: 'instance-1', serial: 0, applied: '',
+    state: {branch:'feature/ui',mergeTag:true,tags:['验收'],selected:'验收',body:'docs: initial',preview:'[验收] docs: initial',busy:false,status:'ready'},
+    emit(extra={}) { receive(JSON.stringify({project:'test-project',epoch:this.epoch,serial:++this.serial,state:this.state,...extra})); },
+    input(value) { const el=document.getElementById('body');el.value=value;el.dispatchEvent(new Event('input',{bubbles:true})); }
+  };
+  window.openidea = {
+    onMessage: fn => receive=fn,
+    postMessage: text => {
+      const r=JSON.parse(text), h=testHost;h.calls.push(r);
+      if(h.drop)return;
+      realTimer(()=>{
+        const e=r.event, s=h.state;
+        if(initialError){initialError=false;h.emit({id:r.id,client:r.client,state:null,error:'first ready failed'});return;}
+        if(e.type==='field')s[e.field==='tag'?'selected':e.field]=e.value;
+        if(e.type==='addTag'){if(!s.tags.includes(e.value))s.tags.push(e.value);s.selected=e.value;}
+        if(e.type==='deleteTag'){s.tags=s.tags.filter(t=>t!==e.value);if(s.selected===e.value)s.selected='';}
+        if(e.type==='action'&&e.action==='cancel')s.busy=false;
+        if(e.type==='action'&&['apply','apply-body'].includes(e.action))h.applied=e.action==='apply'&&s.mergeTag&&s.selected?`[${s.selected}] ${s.body}`:s.body;
+        s.preview=s.body?`[${s.selected}] ${s.body}`:'';
+        h.emit({id:r.id,client:r.client});
+      }, h.delay);
+    }
+  };
+}
+(async()=>{
+  const result=document.getElementById('result'), iframe=document.querySelector('iframe');
+  const panel=(await (await fetch('../ui/panel.html', {cache:'no-store'})).text()).replaceAll('__PROJECT_KEY__','test-project')
+    .replace('__AI_ICON__',await (await fetch('../assets/icons/commit-tool-vector.svg')).text());
+  const check=(ok,message)=>{if(!ok)throw Error(message);};
+  const wait=async(fn)=>{const until=Date.now()+2500;while(!fn()){if(Date.now()>until)throw Error('condition timed out');await new Promise(r=>setTimeout(r,10));}};
+  async function boot(initialError=false){
+    iframe.srcdoc='<scr'+'ipt>('+bridge.toString()+')('+JSON.stringify(initialError)+');</scr'+'ipt>'+panel;
+    await new Promise(r=>iframe.onload=r);
+    const w=iframe.contentWindow;await wait(()=>w.document.getElementById('status').textContent===(initialError?'first ready failed':'ready'));return w;
+  }
+  let w=await boot(), h=w.testHost, d=w.document;
+  // Ordinary actions must not dim the entire panel or disturb the editor.
+  h.delay=80;
+  const stableBody=d.getElementById('body'), stableTag=d.querySelector('#tags input');
+  const copy=d.querySelector('[data-action=copy-body]');copy.focus();copy.click();
+  check(!d.getElementById('add').disabled && !stableTag.disabled,'copy dims unrelated panel controls');
+  await wait(()=>h.calls.some(r=>r.event.action==='copy-body') && copy.getAttribute('aria-disabled')!=='true');
+  check(d.getElementById('body')===stableBody && d.querySelector('#tags input')===stableTag,'action rebuilt panel nodes');
+  check(d.activeElement===copy,'copy lost keyboard focus');h.delay=5;
+  check(!d.getElementById('backend'),'panel still has a backend switch');
+  check(d.querySelectorAll('#tags input').length===1 && !d.getElementById('tags').textContent.includes('不添加标签'),'panel still has a no-tag option');
+  h.state.mergeTag=false;h.emit();h.input('docs: no tag');check(d.getElementById('preview').value==='docs: no tag','global merge switch ignored');
+  h.state.mergeTag=true;h.emit();
+  h.input('docs: click once');d.querySelector('[data-action=apply]').click();
+  await wait(()=>h.applied==='[验收] docs: click once' && d.querySelector('[data-action=apply]').getAttribute('aria-disabled')==='false');
+  const passed=['ordinary actions retain controls, nodes and focus','save before one-click apply'];
+  check([...d.querySelectorAll('legend')].map(e=>e.textContent).join('|')==='标签|不拼接标签|拼接标签','IDEA section titles differ');
+  check(d.querySelector('[data-action=apply-body]').textContent==='提交' && d.querySelector('[data-action=apply]').textContent==='提交','submit labels differ');
+  check(!d.querySelector('[data-action=regenerate]') && !d.querySelector('.tag-tools'),'extra toolbar controls remain');
+  d.querySelector('[data-action=apply-body]').click();await wait(()=>h.applied==='docs: click once' && d.querySelector('[data-action=apply-body]').getAttribute('aria-disabled')==='false');
+  const firstRow=d.querySelector('.tag');d.getElementById('new-tag').value='第二个标签';d.getElementById('add').click();
+  await wait(()=>d.querySelectorAll('.tag').length===2 && d.getElementById('add').getAttribute('aria-disabled')==='false');
+  check(d.querySelector('.tag')===firstRow,'adding a tag recreated existing rows');
+  h.input('docs: dirty before delete');h.delay=50;
+  d.querySelector('.tag.selected button').click();h.state.selected='验收';h.emit();
+  await wait(()=>d.querySelectorAll('.tag').length===1 && d.getElementById('add').getAttribute('aria-disabled')==='false');h.delay=5;
+  check(h.calls.some(r=>r.event.type==='deleteTag'&&r.event.value==='第二个标签'),'row delete lost its target during a slow save');
+  check(d.querySelector('.tag')===firstRow,'deleting a tag recreated surviving rows');
+  passed.push('IDEA sections, distinct submit actions and stable tag rows');
+  const english=await (await fetch('../locales/en.json')).json();
+  h.state.locale='en';h.state.translations=english;h.emit();
+  check(d.querySelector('[data-action=settings]').textContent==='Settings','settings entry does not follow host locale');
+  check(d.querySelector('[data-action=apply]').textContent==='Submit','submit entry does not follow host locale');
+  check(d.querySelector('.tag').textContent.includes('验收'),'locale changed the user tag');
+  const localizedCopy=d.querySelector('[data-action=copy-body]');localizedCopy.click();
+  await wait(()=>localizedCopy.textContent==='Copied');
+  h.state.locale='zh-CN';h.state.translations={};h.emit();
+  check(localizedCopy.textContent==='已复制','copy feedback did not change language');
+  await wait(()=>localizedCopy.textContent==='复制');
+  check(d.querySelector('[data-action=settings]').textContent==='设置','settings entry failed to return to Chinese');
+  passed.push('host locale updates settings, submit and copy feedback without translating user tags');
+
+  h.state.body=Array.from({length:80},(_,i)=>`line ${i}`).join('\n');h.state.preview=`[${h.state.selected}] ${h.state.body}`;h.emit();
+  const area=d.getElementById('preview');area.scrollTop=180;area.setSelectionRange(5,12);
+  const top=area.scrollTop, height=d.getElementById('sections').getBoundingClientRect().height;
+  h.state.status='标签已保存；提交消息未同步：草稿已修改';h.emit();
+  check(d.getElementById('status').classList.contains('visible'),'host warning was hidden');
+  check(d.getElementById('sections').getBoundingClientRect().height===height,'status shifted panel layout');
+  d.querySelector('[data-action=copy-body]').click();await wait(()=>d.querySelector('[data-action=copy-body]').getAttribute('aria-disabled')==='false');
+  check(area.scrollTop===top&&area.selectionStart===5&&area.selectionEnd===12,'unchanged reply reset preview scroll or selection');
+  d.getElementById('status').classList.remove('visible');
+  d.querySelector('[data-action=copy-body]').click();await wait(()=>d.querySelector('[data-action=copy-body]').getAttribute('aria-disabled')==='false');
+  check(d.getElementById('status').classList.contains('visible'),'repeated action did not show the same host warning again');
+  passed.push('visible and repeatable host warning without layout shift; copy preserves scroll and selection');
+  h.delay=40;h.input('docs: first');await wait(()=>h.calls.some(r=>r.event.value==='docs: first'));
+  h.input('docs: newer\n\n');await wait(()=>h.state.body==='docs: newer\n\n'&&!d.getElementById('add').disabled);
+  check(d.getElementById('body').value==='docs: newer\n\n','new input or trailing newlines lost');passed.push('slow save preserves newer input and whitespace');
+  h.input('x'.repeat(230000));await wait(()=>d.getElementById('status').textContent.includes('32 KiB'));
+  check(!d.getElementById('add').disabled,'oversize locks UI');h.input('docs: recover');await wait(()=>h.state.body==='docs: recover');passed.push('oversize rejection is recoverable');
+  h.input('docs: unsaved');h.state.busy=true;h.emit();const before=h.calls.length;
+  d.querySelector('[data-action=cancel]').click();await wait(()=>h.calls.length>before);
+  check(h.calls[before].event.action==='cancel','cancel attempted to save while busy');passed.push('dirty + busy cancellation');
+  w=await boot();h=w.testHost;d=w.document;
+  h.serial=100;h.emit();h.epoch='instance-2';h.serial=0;h.state.body='docs: new instance';h.emit();
+  check(d.getElementById('body').value==='docs: new instance','reclaimed instance rejected');
+  h.emit({epoch:'instance-1',serial:200,state:{...h.state,body:'stale'}});
+  check(d.getElementById('body').value==='docs: new instance','retired epoch accepted');passed.push('instance reclamation and retired messages');
+  h.drop=true;const callCount=h.calls.length;d.querySelector('[data-action=apply]').click();
+  await wait(()=>h.calls.length>callCount);const r=h.calls.at(-1);
+  h.emit({id:r.id,client:'another-frame'});
+  check(d.querySelector('[data-action=apply]').getAttribute('aria-disabled')==='true','foreign frame completed request');
+  h.emit({id:r.id,client:r.client,error:'snapshot failed',state:null});await wait(()=>d.querySelector('[data-action=apply]').getAttribute('aria-disabled')==='false');
+  check(d.getElementById('status').textContent==='snapshot failed','error-only reply missing');passed.push('frame correlation and snapshot failure reply');
+  d.querySelector('[data-action=apply]').click();await wait(()=>!d.getElementById('reconnect').hidden&&!d.getElementById('reconnect').disabled);
+  h.drop=false;d.getElementById('reconnect').click();await wait(()=>d.getElementById('reconnect').hidden);passed.push('missing reply timeout and explicit reconnection');
+  h.state.tags=['<img src=x onerror=alert(1)>'];h.state.body='</scr'+'ipt><scr'+'ipt>attack()</scr'+'ipt>';h.emit();
+  check(d.querySelectorAll('#tags img').length===0&&d.getElementById('body').value===h.state.body,'text interpreted as HTML');passed.push('untrusted content stays text');
+  w=await boot();h=w.testHost;d=w.document;
+  h.state.busy=true;h.emit();
+  h.emit({state:null,stream:{body:'feat: real delta',preview:'[验收] feat: real delta'}});
+  check(d.getElementById('body').value==='feat: real delta','stream delta was not rendered immediately');
+  h.emit({state:null,epoch:'stale-instance',stream:{body:'stale stream',preview:'stale'}});
+  check(d.getElementById('body').value==='feat: real delta','foreign stream epoch replaced output');
+  h.state.busy=false;h.state.body='feat: final';h.state.preview='[验收] feat: final';h.emit();
+  h.emit({state:null,stream:{body:'late partial',preview:'late'}});
+  check(d.getElementById('body').value==='feat: final','late partial replaced completed result');
+  passed.push('real stream deltas render immediately and ignore stale or completed updates');
+  w=await boot(true);d=w.document;check(!d.getElementById('reconnect').hidden&&!d.getElementById('reconnect').disabled,'initial error cannot reconnect');
+  d.getElementById('reconnect').click();await wait(()=>d.getElementById('status').textContent==='ready');passed.push('initial handshake failure recovery');
+  window.testResults={passed};result.textContent=passed.map(s=>'PASS: '+s).join('\n');
+})().catch(error=>{window.testResults={error:String(error)};document.getElementById('result').textContent='FAIL: '+error;});
+</script></html>

@@ -1,4 +1,4 @@
-//! Standard SDK dialog: global settings, write-only keychain, validate before saving.
+//! Standard SDK dialog: global settings, write-only keychain, separate local save and connection validation.
 use crate::{domain::Config, preferences, providers::Transport};
 use openidea_plugin::{Error, Invocation, host};
 use serde::{Deserialize, Serialize};
@@ -56,6 +56,11 @@ enum Action {
         key: String,
     },
     Save {
+        base: String,
+        profile: ProfileDraft,
+        options: Options,
+    },
+    SaveProfile {
         base: String,
         profile: ProfileDraft,
         options: Options,
@@ -303,7 +308,7 @@ impl Dialog {
                 return Err("连接测试已取消，配置未保存".into());
             }
             pending.draft.key = key.clone();
-            self.commit(&pending)?;
+            self.commit(&pending.base, &pending.draft, &pending.options)?;
             return Ok(false);
         }
         if self.pending.contains_key(&req.client) {
@@ -311,6 +316,11 @@ impl Dialog {
         }
         match &req.action {
             Action::Save {
+                base,
+                profile,
+                options: opts,
+            }
+            | Action::SaveProfile {
                 base,
                 profile,
                 options: opts,
@@ -345,6 +355,13 @@ impl Dialog {
                     auto_copy: false,
                     secret: existing.map(|p| p.secret.clone()).unwrap_or_default(),
                 };
+                if !profile.key.is_empty() {
+                    crate::domain::validate_api_key(&profile.key)?;
+                }
+                if matches!(req.action, Action::SaveProfile { .. }) {
+                    self.commit(base, profile, opts)?;
+                    return Ok(false);
+                }
                 if self.pending.len() >= 8 {
                     return Err("正在校验，请等待或取消".into());
                 }
@@ -487,12 +504,12 @@ impl Dialog {
         );
     }
 
-    fn commit(&self, p: &Pending) -> Result<(), Error> {
-        let mut value = check_base(&p.base)?;
+    fn commit(&self, base: &str, draft: &ProfileDraft, opts: &Options) -> Result<(), Error> {
+        let mut value = check_base(base)?;
         let mut profiles = preferences::named_profiles()?;
-        let existing = profiles.iter().position(|profile| profile.id == p.draft.id);
+        let existing = profiles.iter().position(|profile| profile.id == draft.id);
         let mut new_slot = None;
-        let secret = if !p.draft.key.is_empty() {
+        let secret = if !draft.key.is_empty() {
             let slot = (0..SLOT_COUNT)
                 .map(|i| format!("key-{i:03}"))
                 .find(|name| {
@@ -505,19 +522,19 @@ impl Dialog {
         } else {
             profiles[existing.ok_or("配置已删除")?].secret.clone()
         };
-        let id = if p.draft.id.is_empty() {
+        let id = if draft.id.is_empty() {
             format!(
                 "profile-{}",
-                crate::domain::hash(&format!("{}:{}", p.base, secret))[..24].to_owned()
+                crate::domain::hash(&format!("{}:{}", base, secret))[..24].to_owned()
             )
         } else {
-            p.draft.id.clone()
+            draft.id.clone()
         };
         let profile = preferences::NamedProfile {
             id: id.clone(),
-            name: p.draft.name.clone(),
-            endpoint: p.draft.endpoint.clone(),
-            model: p.draft.model.clone(),
+            name: draft.name.trim().into(),
+            endpoint: draft.endpoint.trim().into(),
+            model: draft.model.trim().into(),
             secret,
         };
         if let Some(i) = existing {
@@ -528,10 +545,10 @@ impl Dialog {
         value["apiProfiles"] = json!(profiles);
         value["selectedApiProfile"] = json!(id);
         value["apiProfilesVersion"] = json!(2);
-        options(&mut value, &p.options)?;
+        options(&mut value, opts)?;
         validate_size(&value)?;
         if let Some(slot) = &new_slot {
-            host::secret_set(slot, &p.draft.key)?;
+            host::secret_set(slot, &draft.key)?;
         }
         if let Err(e) = persist(&value) {
             if let Some(slot) = new_slot {

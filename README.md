@@ -12,7 +12,7 @@ Git Commit Auto 是为 OpenIDEA 开发的 AI 提交信息生成与迭代标签�
 
 - **按勾选变更生成**：只分析选中的文件和代码片段，默认提示词引导模型生成 Conventional Commits 格式的信息。
 - **实时流式输出**：随 API 返回内容持续显示结果，支持取消生成。
-- **自定义 API 配置**：填写兼容 OpenAI Chat Completions 的 API 地址、密钥和模型名称，可保存多套配置。校验成功后才保存，反复点击新增不会创建多条空配置。
+- **自定义 API 配置**：填写兼容 OpenAI Chat Completions 的 API 地址、密钥和模型名称，可保存多套配置。“保存”仅保存配置，不校验连接；“校验并保存”在连接校验成功后保存。反复点击新增不会创建多条空配置。
 - **全局迭代标签**：标签列表与选中项在所有项目间共享。可选择是否拼接 `[标签]` 前缀；切换标签时更新预览及仍由插件管理的 Commit 草稿，保留手动修改。
 - **三段式操作面板**：标签、正文、拼接标签预览分别展示。正文和预览都支持复制与填入 Commit 窗口。
 - **可选自动操作**：支持打开插件面板时自动生成、打开 Commit 窗口时在消息为空的情况下生成并填入，以及生成后自动复制。
@@ -33,7 +33,7 @@ Git Commit Auto 是為 OpenIDEA 開發的 AI 提交訊息產生與迭代標籤�
 
 - **依勾選的變更產生訊息**：只分析選取的檔案與程式碼片段，預設提示詞引導模型產生 Conventional Commits 格式的訊息。
 - **即時串流輸出**：隨 API 回傳內容持續顯示結果，支援取消產生。
-- **自訂 API 設定**：填入相容於 OpenAI Chat Completions 的 API 網址、金鑰與模型名稱，可儲存多組設定。驗證成功才儲存，重複點選新增不會建立多筆空白設定。
+- **自訂 API 設定**：填入相容於 OpenAI Chat Completions 的 API 網址、金鑰與模型名稱，可儲存多組設定。「儲存」只儲存設定，不驗證連線；「驗證並儲存」在連線驗證成功後儲存。重複點選新增不會建立多筆空白設定。
 - **全域迭代標籤**：標籤清單與選取項目在所有專案間共用。可選擇是否加上 `[標籤]` 前綴；切換標籤時更新預覽及仍由外掛程式管理的 Commit 草稿，保留手動修改。
 - **三區操作面板**：分別顯示標籤、內文與含標籤的預覽。內文和預覽都可複製或填入 Commit 視窗。
 - **選用自動操作**：可在開啟外掛程式面板時自動產生訊息、開啟 Commit 視窗且訊息為空時產生並填入，以及產生後自動複製。
@@ -54,7 +54,7 @@ Git Commit Auto brings AI commit messages and iteration tags to OpenIDEA. Genera
 
 - **Selected changes only:** Analyze checked files and hunks. The default prompt asks for Conventional Commits messages.
 - **Live streaming:** Display content as the API returns it, with cancellation available during generation.
-- **Custom API configurations:** Supply an OpenAI-compatible Chat Completions URL, API key and model name. Keep multiple configurations; save only after validation succeeds. Repeatedly clicking Add does not create empty entries.
+- **Custom API configurations:** Supply an OpenAI-compatible Chat Completions URL, API key and model name. Keep multiple configurations. Save stores settings without a connection test; Validate and save stores them only after the test succeeds. Repeatedly clicking Add does not create empty entries.
 - **Global iteration tags:** Share the tag list and selection across projects. Optionally prepend `[tag]`; switching tags updates the preview and Commit drafts still managed by the plugin while preserving manual edits.
 - **Three-part panel:** Work with tags, the message body and the tagged preview separately. Copy either message or fill it into Commit.
 - **Optional automation:** Generate when the plugin panel opens, generate and fill an empty message when Commit opens, or copy the result automatically.
@@ -75,7 +75,7 @@ Git Commit Auto는 OpenIDEA에서 AI 커밋 메시지 생성과 이터레이션 
 
 - **선택한 변경 사항만 분석:** 체크한 파일과 코드 변경 구간만 분석합니다. 기본 프롬프트는 Conventional Commits 형식의 메시지를 요청합니다.
 - **실시간 스트리밍:** API가 반환하는 내용을 바로 표시하며, 생성 도중 취소할 수 있습니다.
-- **사용자 지정 API 설정:** OpenAI Chat Completions 호환 API 주소, 키, 모델 이름으로 여러 설정을 관리합니다. 검증에 성공해야 저장되며, 추가 버튼을 반복해서 눌러도 빈 설정이 계속 생기지 않습니다.
+- **사용자 지정 API 설정:** OpenAI Chat Completions 호환 API 주소, 키, 모델 이름으로 여러 설정을 관리합니다. 저장은 연결 테스트 없이 설정을 저장합니다. 검증 후 저장은 연결 테스트에 성공한 경우에만 저장합니다. 추가 버튼을 반복해서 눌러도 빈 설정이 계속 생기지 않습니다.
 - **전역 이터레이션 태그:** 태그 목록과 선택 상태를 모든 프로젝트에서 공유합니다. `[태그]` 접두사 사용 여부를 선택할 수 있습니다. 태그를 바꾸면 미리 보기와 플러그인이 관리 중인 Commit 초안이 갱신되며, 직접 수정한 내용은 보존합니다.
 - **세 영역 패널:** 태그, 메시지 본문, 태그가 포함된 미리 보기를 구분해 표시합니다. 본문이나 미리 보기를 복사하거나 Commit 편집기에 넣을 수 있습니다.
 - **선택적 자동화:** 플러그인 패널을 열 때 자동 생성, Commit 창을 열 때 빈 메시지에 생성 결과 입력, 생성 후 자동 복사를 설정할 수 있습니다.
@@ -96,7 +96,7 @@ Git Commit Auto génère des messages de commit avec l'IA et gère les étiquett
 
 - **Modifications sélectionnées uniquement :** seuls les fichiers et blocs de modifications cochés sont analysés. Le prompt par défaut demande des messages au format Conventional Commits.
 - **Affichage en continu :** le texte s'affiche à mesure que l'API le renvoie. Vous pouvez annuler la génération.
-- **Configurations API personnalisées :** renseignez une URL compatible avec OpenAI Chat Completions, une clé API et un modèle. Conservez plusieurs configurations, uniquement après validation réussie. Cliquer plusieurs fois sur Ajouter ne crée pas d'entrées vides.
+- **Configurations API personnalisées :** renseignez une URL compatible avec OpenAI Chat Completions, une clé API et un modèle. Conservez plusieurs configurations. Enregistrer sauvegarde sans tester la connexion ; Valider et enregistrer sauvegarde uniquement si le test réussit. Cliquer plusieurs fois sur Ajouter ne crée pas d'entrées vides.
 - **Étiquettes d'itération globales :** la liste et la sélection sont partagées entre les projets. Le préfixe `[étiquette]` est facultatif. Un changement d'étiquette actualise l'aperçu et les brouillons Commit encore gérés par le plugin, tout en préservant les modifications manuelles.
 - **Panneau en trois parties :** étiquettes, texte du message et aperçu avec préfixe. Copiez le texte ou l'aperçu, ou insérez-le dans Commit.
 - **Automatisation facultative :** génération à l'ouverture du panneau, génération et insertion si le message est vide à l'ouverture de Commit, ou copie automatique du résultat.
@@ -117,7 +117,7 @@ Git Commit Auto generuje wiadomości commitów za pomocą AI i zarządza etykiet
 
 - **Tylko zaznaczone zmiany:** analizowane są wybrane pliki i fragmenty zmian. Domyślny prompt prosi o wiadomości w formacie Conventional Commits.
 - **Strumieniowanie na żywo:** tekst pojawia się w miarę otrzymywania odpowiedzi z API. Generowanie można anulować.
-- **Własne konfiguracje API:** podaj adres zgodny z OpenAI Chat Completions, klucz API i nazwę modelu. Możesz przechowywać wiele konfiguracji; zapis następuje dopiero po udanej walidacji. Wielokrotne kliknięcie dodawania nie tworzy pustych wpisów.
+- **Własne konfiguracje API:** podaj adres zgodny z OpenAI Chat Completions, klucz API i nazwę modelu. Możesz przechowywać wiele konfiguracji. Zapisz zapisuje bez testu połączenia; Sprawdź i zapisz zapisuje dopiero po pomyślnym teście. Wielokrotne kliknięcie dodawania nie tworzy pustych wpisów.
 - **Globalne etykiety iteracji:** lista i wybór etykiety są wspólne dla wszystkich projektów. Prefiks `[etykieta]` jest opcjonalny. Zmiana etykiety aktualizuje podgląd i szkice Commit nadal zarządzane przez wtyczkę, zachowując ręczne poprawki.
 - **Panel z trzema obszarami:** etykiety, treść wiadomości i podgląd z etykietą. Treść lub podgląd można skopiować albo wstawić do Commit.
 - **Opcjonalna automatyzacja:** generowanie przy otwarciu panelu wtyczki, generowanie i uzupełnianie pustej wiadomości przy otwarciu Commit oraz automatyczne kopiowanie wyniku.
@@ -138,7 +138,7 @@ Git Commit Auto gera mensagens de commit com IA e gerencia etiquetas de iteraç�
 
 - **Somente alterações selecionadas:** analisa apenas os arquivos e trechos de alterações marcados. O prompt padrão solicita mensagens no formato Conventional Commits.
 - **Resposta em tempo real:** o texto aparece conforme a API o retorna. É possível cancelar a geração.
-- **Configurações de API personalizadas:** informe uma URL compatível com OpenAI Chat Completions, uma chave de API e o modelo. Salve várias configurações, sempre após uma validação bem-sucedida. Clicar repetidamente em adicionar não cria entradas vazias.
+- **Configurações de API personalizadas:** informe uma URL compatível com OpenAI Chat Completions, uma chave de API e o modelo. Salve várias configurações. Salvar grava sem testar a conexão; Validar e salvar grava somente após um teste bem-sucedido. Clicar repetidamente em adicionar não cria entradas vazias.
 - **Etiquetas de iteração globais:** a lista e a seleção são compartilhadas entre projetos. O prefixo `[etiqueta]` é opcional. Trocar a etiqueta atualiza a prévia e os rascunhos de Commit ainda gerenciados pelo plugin, preservando as edições manuais.
 - **Painel em três partes:** etiquetas, texto da mensagem e prévia com etiqueta. Copie o texto ou a prévia, ou insira o conteúdo em Commit.
 - **Automação opcional:** gere ao abrir o painel do plugin, gere e preencha uma mensagem vazia ao abrir Commit ou copie o resultado automaticamente.
@@ -159,7 +159,7 @@ Git Commit Auto genera mensajes de commit con IA y administra etiquetas de itera
 
 - **Solo cambios seleccionados:** analiza únicamente los archivos y fragmentos de cambios marcados. El prompt predeterminado solicita mensajes con formato Conventional Commits.
 - **Respuesta en tiempo real:** el texto aparece conforme lo devuelve la API. Puedes cancelar la generación.
-- **Configuraciones de API personalizadas:** indica una URL compatible con OpenAI Chat Completions, una clave de API y el modelo. Guarda varias configuraciones, siempre después de una validación correcta. Pulsar varias veces el botón para agregar no crea entradas vacías.
+- **Configuraciones de API personalizadas:** indica una URL compatible con OpenAI Chat Completions, una clave de API y el modelo. Guarda varias configuraciones. Guardar almacena sin probar la conexión; Validar y guardar almacena solo si la prueba tiene éxito. Pulsar varias veces el botón para agregar no crea entradas vacías.
 - **Etiquetas de iteración globales:** la lista y la selección se comparten entre proyectos. El prefijo `[etiqueta]` es opcional. Cambiar la etiqueta actualiza la vista previa y los borradores de Commit que aún administra el plugin, respetando las ediciones manuales.
 - **Panel de tres áreas:** etiquetas, texto del mensaje y vista previa con etiqueta. Copia el texto o la vista previa, o insértalo en Commit.
 - **Automatización opcional:** genera al abrir el panel del plugin, genera y completa un mensaje vacío al abrir Commit o copia el resultado automáticamente.
@@ -180,7 +180,7 @@ Git Commit Auto, OpenIDEA için yapay zekâ ile commit mesajı oluşturma ve ite
 
 - **Yalnızca seçili değişiklikler:** sadece işaretlenen dosyalar ve değişiklik blokları analiz edilir. Varsayılan istem, Conventional Commits biçiminde mesaj ister.
 - **Canlı akış:** API yanıtı geldikçe metin görüntülenir. Mesaj oluşturmayı iptal edebilirsiniz.
-- **Özel API yapılandırmaları:** OpenAI Chat Completions uyumlu bir URL, API anahtarı ve model adı girin. Birden fazla yapılandırma saklayabilirsiniz; kayıt yalnızca doğrulama başarılı olursa yapılır. Ekle düğmesine tekrar tekrar basmak boş kayıtlar oluşturmaz.
+- **Özel API yapılandırmaları:** OpenAI Chat Completions uyumlu bir URL, API anahtarı ve model adı girin. Birden fazla yapılandırma saklayabilirsiniz. Kaydet, bağlantıyı test etmeden kaydeder; Doğrula ve kaydet yalnızca bağlantı testi başarılı olduğunda kaydeder. Ekle düğmesine tekrar tekrar basmak boş kayıtlar oluşturmaz.
 - **Genel iterasyon etiketleri:** etiket listesi ve seçimi tüm projelerde paylaşılır. `[etiket]` öneki isteğe bağlıdır. Etiketi değiştirmek önizlemeyi ve hâlâ eklenti tarafından yönetilen Commit taslaklarını günceller; elle yapılan düzenlemeler korunur.
 - **Üç bölümlü panel:** etiketler, mesaj metni ve etiketli önizleme ayrı gösterilir. Metni veya önizlemeyi kopyalayabilir ya da Commit düzenleyicisine aktarabilirsiniz.
 - **İsteğe bağlı otomasyon:** eklenti paneli açıldığında mesaj oluşturma, Commit açıldığında boş mesajı oluşturup doldurma veya sonucu otomatik kopyalama seçenekleri bulunur.
@@ -201,7 +201,7 @@ Git Commit Auto создаёт сообщения коммитов с помощ
 
 - **Только выбранные изменения:** анализируются лишь отмеченные файлы и фрагменты изменений. Стандартный промпт запрашивает сообщения в формате Conventional Commits.
 - **Потоковый вывод:** текст отображается по мере поступления ответа от API. Генерацию можно отменить.
-- **Свои конфигурации API:** укажите URL, совместимый с OpenAI Chat Completions, ключ API и имя модели. Можно хранить несколько конфигураций; сохранение выполняется только после успешной проверки. Повторное нажатие кнопки добавления не создаёт пустых записей.
+- **Свои конфигурации API:** укажите URL, совместимый с OpenAI Chat Completions, ключ API и имя модели. Можно хранить несколько конфигураций. Сохранить записывает настройки без проверки соединения; Проверить и сохранить записывает их только после успешной проверки. Повторное нажатие кнопки добавления не создаёт пустых записей.
 - **Общие метки итераций:** список меток и выбранная метка синхронизируются между проектами. Префикс `[метка]` необязателен. Смена метки обновляет предпросмотр и черновики Commit, которыми ещё управляет плагин, сохраняя ручные правки.
 - **Панель из трёх частей:** метки, текст сообщения и предпросмотр с меткой. Текст или предпросмотр можно скопировать либо вставить в Commit.
 - **Автоматизация по желанию:** генерация при открытии панели плагина, генерация и заполнение пустого сообщения при открытии Commit, а также автоматическое копирование результата.

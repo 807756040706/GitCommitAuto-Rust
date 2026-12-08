@@ -5,6 +5,8 @@ use openidea_plugin::{CommitChange, HttpResponse, mock::MockHost};
 fn connection_test_uses_native_profile_and_never_fills_commit_draft() {
     let h = setup();
     h.set_setting("configuration", r#""openai""#);
+    h.set_setting("openaiEndpoint", r#""https://api.openai.com/v1""#);
+    h.set_setting("openaiModel", r#""gpt-4o-mini""#);
     h.on_fetch(|req| {
         let body = String::from_utf8(req.body.clone().unwrap()).unwrap();
         assert!(body.contains("Reply OK"));
@@ -29,6 +31,8 @@ fn connection_test_uses_native_profile_and_never_fills_commit_draft() {
 fn closing_project_cancels_connection_test() {
     let h = setup();
     h.set_setting("configuration", r#""openai""#);
+    h.set_setting("openaiEndpoint", r#""https://api.openai.com/v1""#);
+    h.set_setting("openaiModel", r#""gpt-4o-mini""#);
     h.on_fetch(|_| {
         Ok(HttpResponse {
             status: 200,
@@ -221,6 +225,8 @@ fn setup() -> MockHost {
     let mut s = ProjectState::fresh();
     s.backend = "openai".into();
     h.set_setting("configuration", r#""openai""#);
+    h.set_setting("openaiEndpoint", r#""https://api.openai.com/v1""#);
+    h.set_setting("openaiModel", r#""gpt-4o-mini""#);
     s.add_tag("本次迭代").unwrap();
     save(&key, &s).unwrap();
     h.set_secret("api-openai", "test-key");
@@ -452,16 +458,16 @@ fn native_settings_are_authoritative_over_retired_dialog_storage() {
         "custom":{"endpoint":"","model":""}}}).to_string();
     host::storage::set(&format!("preferences-{key}"), &saved).unwrap();
     h.set_setting("language", r#""en""#);
-    h.set_setting("codexModel", r#""current-model""#);
+    h.set_setting("openaiModel", r#""current-model""#);
     h.set_setting("autoGenerate", "false");
-    let config = configuration("codex", &h.invocation()).unwrap();
+    let config = configuration("api", &h.invocation()).unwrap();
     assert_eq!(config.language, "en");
     assert_eq!(config.model, "current-model");
     assert!(!auto_generate(&h.invocation()));
     assert_eq!(h.storage()[&format!("preferences-{key}")], saved);
-    h.set_setting("codexModel", r#""changed-model""#);
+    h.set_setting("openaiModel", r#""changed-model""#);
     assert_eq!(
-        configuration("codex", &h.invocation()).unwrap().model,
+        configuration("api", &h.invocation()).unwrap().model,
         "changed-model"
     );
 }
@@ -475,12 +481,13 @@ fn panel_gear_opens_the_single_native_settings_page() {
 }
 
 #[test]
-fn incomplete_unused_api_configuration_does_not_block_codex() {
+fn local_login_is_rejected_and_incomplete_unused_settings_do_not_block_api() {
     let h = setup();
     h.set_setting("customEndpoint", r#""not-yet-a-url""#);
     h.set_setting("autoGenerate", "true");
-    assert!(configuration("codex", &h.invocation()).is_ok());
+    assert!(configuration("codex", &h.invocation()).is_err());
     assert!(auto_generate(&h.invocation()));
+    assert!(configuration("api", &h.invocation()).is_ok());
     assert!(configuration("custom", &h.invocation()).is_err());
 }
 
@@ -520,11 +527,11 @@ fn named_profiles_choose_their_own_key_and_accept_idea_base_urls() {
 }
 
 #[test]
-fn malformed_named_profiles_do_not_reset_or_override_codex() {
+fn malformed_named_profiles_do_not_reset_or_fall_back_to_local_login() {
     let h = setup();
     h.set_setting("apiProfiles", r#"[{"id":"bad","name":"bad","endpoint":"https://example.com/v1","model":"m","secret":"unrelated-token"}]"#);
     assert!(configuration("api", &h.invocation()).is_err());
-    assert!(configuration("codex", &h.invocation()).is_ok());
+    assert!(configuration("codex", &h.invocation()).is_err());
     assert!(
         host::setting("apiProfiles")
             .unwrap()
@@ -659,7 +666,7 @@ fn global_backend_overrides_a_saved_panel_choice() {
     save(&key, &state).unwrap();
     let mut p = GitCommitTool::default();
     p.generate(&h.invocation(), false).unwrap();
-    assert_eq!(p.running[&key].state.backend, "openai");
+    assert_eq!(p.running[&key].state.backend, "api");
     p.tick(&key).unwrap();
 }
 
@@ -780,7 +787,7 @@ fn draft_verification_uses_candidate_without_replacing_stored_key_or_settings() 
     assert_eq!(p.settings_results[&key], ("draft-one".into(), true));
     assert_eq!(h.storage(), before_storage);
     assert_eq!(
-        configuration("openai", &h.invocation()).unwrap().model,
+        configuration("api", &h.invocation()).unwrap().model,
         "gpt-4o-mini"
     );
     h.on_fetch(|req| {
@@ -1065,4 +1072,54 @@ fn cancelled_run_can_restart_after_all_cleanup_timers_disappear() {
     p.handle_events(&[old_timer, old_cleanup], &h.invocation());
     assert_eq!(h.commit_draft().unwrap().message, "surviving window draft");
     assert!(!p.running[&key].cancelled);
+}
+
+#[test]
+fn no_presets_and_no_local_process_even_with_legacy_codex_selection() {
+    let h =
+        MockHost::install().with_capabilities(&["project.read", "vcs.read", "events", "storage"]);
+    h.set_project_root(Some("/project"));
+    h.set_setting("configuration", r#""codex""#);
+    assert!(configuration("api", &h.invocation()).is_err());
+    let mut p = GitCommitTool::default();
+    let draft = serde_json::json!({"requestId":"retired", "backend":"codex", "model":"", "endpoint":"", "secret":"", "candidateKey":null}).to_string();
+    assert!(
+        p.run_command("test-connection", &h.invocation(), Some(&draft))
+            .is_err()
+    );
+    assert!(p.settings_tests.is_empty());
+}
+
+#[test]
+fn upgrading_past_empty_drafts_selects_the_existing_custom_profile() {
+    let h = setup();
+    h.set_setting("configuration", r#""codex""#);
+    h.set_setting("apiProfiles", r#"[{"id":"empty","name":"新配置","endpoint":"","model":"","secret":"api-profile-empty"},{"id":"custom","name":"fshows","endpoint":"https://example.com/v1","model":"m","secret":"api-custom"}]"#);
+    h.set_setting("selectedApiProfile", r#""empty""#);
+    h.set_secret("api-custom", "synthetic-key");
+    let config = configuration("api", &h.invocation()).unwrap();
+    assert_eq!(config.model, "m");
+    assert_eq!(config.secret, "api-custom");
+    assert_eq!(config.endpoint, "https://example.com/v1/chat/completions");
+}
+
+#[test]
+fn schema_defaults_do_not_hide_explicit_legacy_api_fields() {
+    let h = setup();
+    h.set_setting("apiProfiles", "[]");
+    h.set_setting("apiProfilesVersion", "0");
+    assert_eq!(
+        configuration("api", &h.invocation()).unwrap().model,
+        "gpt-4o-mini"
+    );
+}
+
+#[test]
+fn migrated_invalid_selection_is_not_silently_replaced_by_another_service() {
+    let h = setup();
+    h.set_setting("apiProfilesVersion", "2");
+    h.set_setting("apiProfiles", r#"[{"id":"saved","name":"Saved","endpoint":"https://example.com/v1","model":"m","secret":"api-profile-saved"}]"#);
+    h.set_setting("selectedApiProfile", r#""missing""#);
+    h.set_secret("api-profile-saved", "synthetic");
+    assert!(configuration("api", &h.invocation()).is_err());
 }

@@ -35,7 +35,7 @@ impl ProjectState {
     pub fn fresh() -> Self {
         Self {
             version: 1,
-            backend: "codex".into(),
+            backend: "api".into(),
             ..Self::default()
         }
     }

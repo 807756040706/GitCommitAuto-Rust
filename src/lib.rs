@@ -128,14 +128,10 @@ fn configuration(backend: &str, ctx: &Invocation) -> Result<Config, Error> {
     preferences::load()?.config(backend)
 }
 fn named_api() -> bool {
-    host::setting("apiProfilesVersion").is_some_and(|v| v == "1")
-        || host::setting_string("selectedApiProfile").is_some_and(|id| !id.is_empty())
+    true
 }
 fn current_backend(state: &mut ProjectState) {
-    state.backend = host::setting_string("configuration").unwrap_or_else(|| "codex".into());
-    if named_api() && state.backend != "codex" {
-        state.backend = "api".into();
-    }
+    state.backend = "api".into();
 }
 fn merge_tag_enabled() -> bool {
     host::setting_bool("commitListenerMergeTag").unwrap_or(true)
@@ -147,9 +143,9 @@ fn auto_generate(ctx: &Invocation) -> bool {
 
 impl GitCommitTool {
     fn test_connection(&mut self, ctx: &Invocation) -> Result<(), Error> {
-        let backend = host::setting_string("configuration").unwrap_or_else(|| "codex".into());
-        let config = configuration(&backend, ctx)?;
-        self.start_settings_test(ctx, &backend, &config, None, None)
+        let backend = "api";
+        let config = configuration(backend, ctx)?;
+        self.start_settings_test(ctx, backend, &config, None, None)
     }
 
     fn start_settings_test(
@@ -694,7 +690,7 @@ impl Plugin for GitCommitTool {
                 serde_json::from_str(raw).map_err(|_| Error::Invalid("校验参数无效".into()))?;
             if draft.request_id.is_empty()
                 || draft.request_id.len() > 64
-                || !["codex", "api"].contains(&draft.backend.as_str())
+                || draft.backend != "api"
                 || draft.model.len() > 256
                 || draft.endpoint.len() > 2048
             {
@@ -715,11 +711,7 @@ impl Plugin for GitCommitTool {
             let config = Config {
                 language: "en".into(),
                 model: draft.model,
-                endpoint: if draft.backend == "api" {
-                    preferences::complete_endpoint(&draft.endpoint)?
-                } else {
-                    String::new()
-                },
+                endpoint: preferences::complete_endpoint(&draft.endpoint)?,
                 prompt: String::new(),
                 auto_copy: false,
                 secret: draft.secret,

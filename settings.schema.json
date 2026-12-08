@@ -5,58 +5,13 @@
       "type": "string",
       "title": "配置名称",
       "group": "API 配置",
-      "enum": [
-        "codex",
-        "api",
-        "openai",
-        "deepseek",
-        "qwen",
-        "custom"
-      ],
-      "enumOptions": [
-        {
-          "value": "codex",
-          "label": "Codex · 本机登录"
-        },
-        {
-          "value": "api",
-          "label": "API · 当前配置"
-        },
-        {
-          "value": "openai",
-          "label": "OpenAI"
-        },
-        {
-          "value": "deepseek",
-          "label": "DeepSeek"
-        },
-        {
-          "value": "qwen",
-          "label": "通义千问"
-        },
-        {
-          "value": "custom",
-          "label": "自定义 API"
-        }
-      ],
-      "default": "codex",
+      "default": "api",
       "description": "所有项目生成提交信息时使用此配置。"
-    },
-    "codexModel": {
-      "type": "string",
-      "title": "模型名称",
-      "default": "",
-      "group": "API 配置",
-      "when": {
-        "key": "configuration",
-        "equals": "codex"
-      },
-      "description": "留空使用 Codex 默认模型，复用本机登录。"
     },
     "openaiEndpoint": {
       "type": "string",
       "title": "API 地址",
-      "default": "https://api.openai.com/v1/chat/completions",
+      "default": "",
       "group": "API 配置",
       "when": {
         "key": "configuration",
@@ -66,7 +21,7 @@
     "openaiModel": {
       "type": "string",
       "title": "模型名称",
-      "default": "gpt-4o-mini",
+      "default": "",
       "group": "API 配置",
       "when": {
         "key": "configuration",
@@ -76,7 +31,7 @@
     "deepseekEndpoint": {
       "type": "string",
       "title": "API 地址",
-      "default": "https://api.deepseek.com/v1/chat/completions",
+      "default": "",
       "group": "API 配置",
       "when": {
         "key": "configuration",
@@ -86,7 +41,7 @@
     "deepseekModel": {
       "type": "string",
       "title": "模型名称",
-      "default": "deepseek-chat",
+      "default": "",
       "group": "API 配置",
       "when": {
         "key": "configuration",
@@ -96,7 +51,7 @@
     "qwenEndpoint": {
       "type": "string",
       "title": "API 地址",
-      "default": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+      "default": "",
       "group": "API 配置",
       "when": {
         "key": "configuration",
@@ -106,7 +61,7 @@
     "qwenModel": {
       "type": "string",
       "title": "模型名称",
-      "default": "qwen-plus",
+      "default": "",
       "group": "API 配置",
       "when": {
         "key": "configuration",
@@ -243,7 +198,7 @@
       "title": "API 配置数据版本",
       "default": 0,
       "minimum": 0,
-      "maximum": 1
+      "maximum": 2
     }
   }
 }

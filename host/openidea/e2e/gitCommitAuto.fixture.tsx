@@ -17,6 +17,7 @@ useProject.setState({
     plugins: {
       [id]: {
         configuration: "api",
+        apiProfilesVersion: 2,
         selectedApiProfile: "example",
         apiProfiles: [
           {
@@ -33,9 +34,16 @@ useProject.setState({
   } as never,
 });
 const keys: Record<string, boolean> = { "api-profile-example": true };
+let result: { requestId: string; success: boolean } | undefined;
 setPluginsBackend({
   ...createMemoryPluginsBackend([]),
-  runCommand: async () => JSON.stringify({ busy: false, secrets: keys }),
+  runCommand: async (_id, command, argument) => {
+    if (command === "test-connection" && argument) {
+      const draft = JSON.parse(argument) as { requestId: string; endpoint: string };
+      result = { requestId: draft.requestId, success: !draft.endpoint.includes("fail") };
+    }
+    return JSON.stringify({ busy: false, secrets: keys, result, status: result && !result.success ? "HTTP 401" : "" });
+  },
   setSecret: async (_id, name, value) => {
     keys[name] = Boolean(value);
   },

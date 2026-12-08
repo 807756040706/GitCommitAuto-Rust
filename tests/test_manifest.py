@@ -24,6 +24,13 @@ class ManifestContract(unittest.TestCase):
         self.assertIn('language', properties)
         self.assertIn('customPrompt', properties)
         self.assertIn('customEndpoint', properties)
+        self.assertEqual(properties['configuration']['default'], 'api')
+        self.assertNotIn('enumOptions', properties['configuration'])
+        self.assertNotIn('codexModel', properties)
+        self.assertNotIn('process:codex', manifest['capabilities']['optional'])
+        for provider in ['openai', 'deepseek', 'qwen', 'custom']:
+            self.assertEqual(properties[provider + 'Endpoint']['default'], '')
+            self.assertEqual(properties[provider + 'Model']['default'], '')
 
     def test_commit_toolbar_uses_registered_view_icon(self):
         manifest = tomllib.loads((ROOT / 'plugin.toml').read_text())

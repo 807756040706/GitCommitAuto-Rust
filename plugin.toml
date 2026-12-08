@@ -1,7 +1,7 @@
 id = "zhanghl.git-commit-tool"
 name = "Git Commit Auto"
-version = "0.2.2"
-description = "Codex / API 双模式提交信息生成，项目独立迭代标签，草稿保护。"
+version = "0.2.3"
+description = "自定义 API 提交信息生成，项目独立迭代标签，草稿保护。"
 authors = ["zhanghl"]
 license = "MIT"
 icon = "assets/icons/commit-tool-vector.svg"
@@ -12,7 +12,7 @@ activation = ["on-command:*", "on-view:commit-tool", "on-event:settings-changed"
 
 [capabilities]
 required = ["project.read", "vcs.read", "vcs.write", "storage", "events", "clipboard"]
-optional = ["process:codex", "secrets", "net:api.openai.com", "net:api.deepseek.com", "net:dashscope.aliyuncs.com", "net:ask", "events.input"]
+optional = ["secrets", "net:ask", "events.input"]
 
 [contributes.settings]
 title = "Git Commit Auto"

@@ -17,8 +17,8 @@ import styles from "./GitCommitAutoSettings.module.css";
 interface PendingApi {
   profiles: ApiProfile[];
   verifyIds: string[];
-  selected: string | null;
-  codexModel: string | null;
+  selected: string;
+  newProfileId?: string;
   keys: Record<string, string | null>;
 }
 
@@ -29,6 +29,7 @@ interface TestState {
   status?: string;
   secrets: Record<string, boolean>;
   result?: { requestId: string; success: boolean };
+  loaded?: boolean;
 }
 
 /** Native Settings page for this plugin; edits participate in the host's Apply/Cancel transaction. */
@@ -37,21 +38,24 @@ export function GitCommitAutoSettings() {
   const form = useSettingsForm();
   const all = form.useValue("plugins") as Record<string, AutoSettings> | undefined;
   const settings = all?.[id] ?? {};
+  const [test, setTest] = useState<TestState>({ busy: false, secrets: {} });
   let profiles: ApiProfile[] = [];
   let profileError = "";
   try {
-    profiles = profilesOf(settings);
+    profiles = profilesOf(settings, test.secrets);
   } catch {
     profileError = tx("API profiles could not be read. The original data is unchanged; repair the profile settings.");
   }
   const legacy = profiles.find((p) => p.id === settings.configuration)?.id;
-  const selected = String(settings.selectedApiProfile || legacy || profiles[0]?.id || "");
+  const selected =
+    Number(settings.apiProfilesVersion ?? 0) >= 2
+      ? String(settings.selectedApiProfile ?? "")
+      : profiles.find((p) => p.id === settings.selectedApiProfile)?.id || legacy || profiles[0]?.id || "";
   const profile = profiles.find((p) => p.id === selected);
-  const codex = (settings.configuration ?? "codex") === "codex";
   const [nameDraft, setNameDraft] = useState<string | null>(null);
-  const [test, setTest] = useState<TestState>({ busy: false, secrets: {} });
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
+  const [statusError, setStatusError] = useState(false);
   const alive = useRef(true);
   const requests = useRef(0);
   const validation = useRef<AbortController | null>(null);
@@ -60,14 +64,17 @@ export function GitCommitAutoSettings() {
   const refresh = useCallback(async () => {
     const request = ++requests.current;
     const raw = await pluginsBackend().runCommand(id, "settings-state", null, null, [], form.scope);
-    if (alive.current && request === requests.current && raw) setTest(JSON.parse(raw) as TestState);
+    if (alive.current && request === requests.current && raw) {
+      setTest({ ...(JSON.parse(raw) as TestState), loaded: true });
+      setStatusError(false);
+    }
   }, [form.scope]);
   const currentRefresh = useRef(refresh);
   useEffect(() => {
     currentRefresh.current = refresh;
     alive.current = true;
     void refresh().catch(() => {
-      /* Status needs an active project; editing still works. */
+      if (alive.current) setStatusError(true);
     });
     return () => {
       alive.current = false;
@@ -101,7 +108,6 @@ export function GitCommitAutoSettings() {
         // oxlint-disable-next-line no-await-in-loop -- stop on the first secure-store failure
         await pluginsBackend().setSecret(id, name, value);
       }
-      await currentRefresh.current().catch(() => {});
       return null;
     },
     async (pending) => {
@@ -122,14 +128,6 @@ export function GitCommitAutoSettings() {
             secret: p.secret,
             candidateKey: pending.keys[p.secret] ?? null,
           }));
-        if (pending.codexModel !== null)
-          candidates.push({
-            backend: "codex",
-            model: pending.codexModel,
-            endpoint: "",
-            secret: "",
-            candidateKey: null,
-          });
         for (const candidate of candidates) {
           if (candidate.backend === "api" && !candidate.model.trim())
             throw new Error(tx("Enter a profile name, API address, API key and model name."));
@@ -163,7 +161,7 @@ export function GitCommitAutoSettings() {
               controller.signal,
             );
             const state = JSON.parse(raw ?? "null") as TestState | null;
-            if (alive.current && state) setTest(state);
+            if (alive.current && state) setTest({ ...state, loaded: true });
             if (state?.result?.requestId === requestId) {
               if (!state.result.success) throw new Error(state.status || tx("Connection verification failed."));
               break;
@@ -184,18 +182,24 @@ export function GitCommitAutoSettings() {
         if (validation.current === controller) validation.current = null;
       }
     },
+    { beforeSettings: true },
   );
+  const previousPending = useRef(pendingApi.value);
+  useEffect(() => {
+    if (previousPending.current && pendingApi.value === null) void currentRefresh.current().catch(() => {});
+    previousPending.current = pendingApi.value;
+  }, [pendingApi.value]);
+  const newProfileId = pendingApi.value?.newProfileId;
   const secrets = {
     value: pendingApi.value?.keys ?? {},
     saving: pendingApi.saving,
-    set: (keys: Record<string, string | null>) => stageValidation(profiles, profile?.id, null, keys),
   };
   const stageValidation = (
     next: ApiProfile[],
     verifyId?: string,
-    codexModel: string | null = null,
     keys = secrets.value,
-    nextSelected: string | null = codex ? null : selected,
+    nextSelected = selected,
+    draftId = pendingApi.value?.newProfileId,
   ) => {
     pendingApi.set({
       profiles: next,
@@ -203,19 +207,30 @@ export function GitCommitAutoSettings() {
         next.some((p) => p.id === key),
       ),
       selected: nextSelected,
-      codexModel: nextSelected === null ? (codexModel ?? String(settings.codexModel ?? "")) : null,
+      newProfileId: draftId,
       keys,
     });
   };
-  const busy = working || secrets.saving || test.busy;
-  const saveProfiles = (next: ApiProfile[], nextSelected = selected, verifySelection = true) => {
+  const migrating =
+    Number(settings.apiProfilesVersion ?? 0) < 2 &&
+    Array.isArray(settings.apiProfiles) &&
+    settings.apiProfiles.length > 0 &&
+    !test.loaded;
+  const busy = working || secrets.saving || test.busy || migrating;
+  const saveProfiles = (
+    next: ApiProfile[],
+    nextSelected = selected,
+    verifySelection = true,
+    draftId = newProfileId,
+    keys = secrets.value,
+  ) => {
     validateProfiles(next);
-    set("apiProfilesVersion", 1);
+    set("apiProfilesVersion", 2);
     set("apiProfiles", next);
     set("selectedApiProfile", nextSelected);
     set("configuration", "api");
     const changed = next.find((p) => JSON.stringify(p) !== JSON.stringify(profiles.find((old) => old.id === p.id)));
-    stageValidation(next, changed?.id, null, secrets.value, verifySelection ? nextSelected : "");
+    stageValidation(next, changed?.id, keys, verifySelection ? nextSelected : "", draftId);
   };
   const update = (patch: Partial<ApiProfile>) => {
     if (!profile) return;
@@ -226,35 +241,50 @@ export function GitCommitAutoSettings() {
       setError(e instanceof Error ? e.message : tx("Settings were not saved. Check the values and try again."));
     }
   };
+  const editKey = (value: string) => {
+    if (!profile) return;
+    // A previous Apply may have persisted this profile but failed on another page.
+    // Always allocate a fresh in-memory candidate; never overwrite a possibly active slot.
+    const secret = `api-profile-${crypto.randomUUID()}`;
+    const next = profiles.map((p) => (p.id === profile.id ? { ...p, secret } : p));
+    const keys = Object.fromEntries(
+      Object.entries(secrets.value).filter(([name]) => next.some((p) => p.secret === name)),
+    );
+    saveProfiles(next, selected, true, newProfileId, { ...keys, [secret]: value || null });
+  };
   const add = () => {
+    if (newProfileId) return;
     if (profiles.length >= 128) {
       setError(tx("You can save up to 128 API profiles."));
       return;
     }
     const key = crypto.randomUUID();
     const next = { id: key, name: tx("New profile"), endpoint: "", model: "", secret: `api-profile-${key}` };
-    saveProfiles([...profiles, next], key);
+    saveProfiles([...profiles, next], key, true, key);
     setNameDraft(next.name);
     setError("");
   };
   const remove = async () => {
     if (!profile) return;
-    const answer = await ask({
-      title: tx("Delete profile"),
-      body: tx`Delete profile “${profile.name}”?`,
-      buttons: [
-        { id: "cancel", label: tx("Cancel") },
-        { id: "delete", label: tx("Delete profile"), primary: true },
-      ],
-    });
+    const answer =
+      newProfileId === profile.id
+        ? { button: "delete" }
+        : await ask({
+            title: tx("Delete profile"),
+            body: tx`Delete profile “${profile.name}”?`,
+            buttons: [
+              { id: "cancel", label: tx("Cancel") },
+              { id: "delete", label: tx("Delete profile"), primary: true },
+            ],
+          });
     if (answer.button !== "delete") return;
     const next = profiles.filter((p) => p.id !== profile.id);
-    saveProfiles(next, next[0]?.id ?? "", false);
+    saveProfiles(next, next[0]?.id ?? "", false, "");
     // Keep stored keys until uninstall so removing a profile remains recoverable.
     if (Object.hasOwn(secrets.value, profile.secret)) {
       const pending = { ...secrets.value };
       delete pending[profile.secret];
-      stageValidation(next, undefined, null, pending, "");
+      stageValidation(next, undefined, pending, "", "");
     }
     setNameDraft(null);
     setError("");
@@ -264,9 +294,8 @@ export function GitCommitAutoSettings() {
     setError("");
     validationError.current = "";
     try {
-      if (!codex && !profile) throw new Error(tx("Enter a profile name, API address, API key and model name."));
-      if (!codex) saveProfiles(profiles, profile!.id);
-      else stageValidation(profiles, undefined, String(settings.codexModel ?? ""), secrets.value, null);
+      if (!profile) throw new Error(tx("Enter a profile name, API address, API key and model name."));
+      saveProfiles(profiles, profile!.id);
       if (!(await form.apply()) && !validationError.current)
         throw new Error(tx("Settings were not saved. Check the values and try again."));
     } catch (e) {
@@ -276,7 +305,7 @@ export function GitCommitAutoSettings() {
     }
   };
   const commitName = () => {
-    if (nameDraft?.trim() && profile && !codex) update({ name: nameDraft.trim() });
+    if (nameDraft?.trim() && profile) update({ name: nameDraft.trim() });
     setNameDraft(null);
   };
   const keyPending = profile ? secrets.value[profile.secret] : undefined;
@@ -292,6 +321,14 @@ export function GitCommitAutoSettings() {
               "All information stays on this device. API keys are encrypted in the operating system credential store.",
             )}
           </p>
+          {statusError && (
+            <div role="alert">
+              {tx("Could not read connection status. Cancel the test and try again.")}
+              <Button size="small" onClick={() => void refresh().catch(() => setStatusError(true))}>
+                {tx("Retry")}
+              </Button>
+            </div>
+          )}
           <div className={styles.grid}>
             <label className={styles.required} htmlFor="gca-name">
               {tx("Profile name:")}
@@ -303,10 +340,9 @@ export function GitCommitAutoSettings() {
                   maxLength={100}
                   aria-label={tx("Profile name")}
                   disabled={busy}
-                  readOnly={codex}
-                  value={nameDraft ?? (codex ? tx("Codex · Local sign-in") : profile ? profileLabel(profile) : "")}
+                  value={nameDraft ?? (profile ? profileLabel(profile) : "")}
                   onFocus={() => {
-                    if (profile && !codex) setNameDraft(profile.name);
+                    if (profile) setNameDraft(profile.name);
                   }}
                   onChange={(e) => setNameDraft(e.target.value)}
                   onBlur={commitName}
@@ -321,61 +357,55 @@ export function GitCommitAutoSettings() {
                   className={styles.profileChoice}
                   aria-label={tx("Choose API profile")}
                   title={tx("Choose API profile")}
-                  disabled={busy}
-                  value={codex ? "codex" : selected}
+                  disabled={busy || !!newProfileId || profiles.length === 0}
+                  value={newProfileId ? "" : selected}
                   renderValue={() => null}
                   options={[
-                    { value: "codex", label: tx("Codex · Local sign-in") },
-                    ...profiles.map((p) => ({ value: p.id, label: profileLabel(p), verbatim: true })),
+                    ...profiles
+                      .filter((p) => p.id !== newProfileId)
+                      .map((p) => ({ value: p.id, label: profileLabel(p), verbatim: true })),
                   ]}
                   onChange={(value) => {
-                    if (value === "codex") {
-                      set("configuration", "codex");
-                      stageValidation(profiles, undefined, String(settings.codexModel ?? ""), secrets.value, null);
-                    } else saveProfiles(profiles, value);
+                    saveProfiles(profiles, value);
                     setNameDraft(null);
                     setError("");
                   }}
                 />
               </div>
-              <Button size="small" disabled={busy} onClick={add}>
+              <Button size="small" disabled={busy || !!newProfileId} onClick={add}>
                 {tx("Add profile")}
               </Button>
-              <Button size="small" disabled={busy || codex || !profile} onClick={() => void remove()}>
-                {tx("Delete profile")}
+              <Button size="small" disabled={busy || !profile} onClick={() => void remove()}>
+                {newProfileId ? tx("Cancel new profile") : tx("Delete profile")}
               </Button>
             </div>
-            {!codex && (
-              <>
-                <label className={styles.required} htmlFor="gca-endpoint">
-                  {tx("API address:")}
-                </label>
-                <Input
-                  id="gca-endpoint"
-                  maxLength={2048}
-                  aria-label={tx("API address")}
-                  disabled={busy || !profile}
-                  value={profile?.endpoint ?? ""}
-                  onChange={(e) => update({ endpoint: e.target.value })}
-                />
-                <label className={styles.required} htmlFor="gca-key">
-                  {tx("API key:")}
-                </label>
-                <Input
-                  id="gca-key"
-                  maxLength={8192}
-                  type="password"
-                  autoComplete="new-password"
-                  aria-label={tx("API key")}
-                  disabled={busy || !profile}
-                  value={keyPending ?? ""}
-                  placeholder={keyStored ? "••••••••••••••••••••••••" : ""}
-                  onChange={(e) =>
-                    profile && secrets.set({ ...secrets.value, [profile.secret]: e.target.value || null })
-                  }
-                />
-              </>
-            )}
+            <>
+              <label className={styles.required} htmlFor="gca-endpoint">
+                {tx("API address:")}
+              </label>
+              <Input
+                id="gca-endpoint"
+                maxLength={2048}
+                aria-label={tx("API address")}
+                disabled={busy || !profile}
+                value={profile?.endpoint ?? ""}
+                onChange={(e) => update({ endpoint: e.target.value })}
+              />
+              <label className={styles.required} htmlFor="gca-key">
+                {tx("API key:")}
+              </label>
+              <Input
+                id="gca-key"
+                maxLength={8192}
+                type="password"
+                autoComplete="new-password"
+                aria-label={tx("API key")}
+                disabled={busy || !profile}
+                value={keyPending ?? ""}
+                placeholder={keyStored ? "••••••••••••••••••••••••" : ""}
+                onChange={(e) => editKey(e.target.value)}
+              />
+            </>
             <label className={styles.required} htmlFor="gca-model">
               {tx("Model name:")}
             </label>
@@ -383,24 +413,17 @@ export function GitCommitAutoSettings() {
               id="gca-model"
               maxLength={256}
               aria-label={tx("Model name")}
-              disabled={busy || (!codex && !profile)}
-              value={codex ? String(settings.codexModel ?? "") : (profile?.model ?? "")}
-              onChange={(e) => {
-                if (codex) {
-                  set("codexModel", e.target.value);
-                  stageValidation(profiles, undefined, e.target.value);
-                } else update({ model: e.target.value });
-              }}
+              disabled={busy || !profile}
+              value={profile?.model ?? ""}
+              onChange={(e) => update({ model: e.target.value })}
             />
             <div className={styles.offset}>
               <span className={styles.status}>
-                {codex
-                  ? tx("Use the local Codex sign-in. Leave the model empty to use its default.")
-                  : keyPending
-                    ? tx("API key pending save")
-                    : keyStored
-                      ? tx("✓ API key securely stored: ••••••••")
-                      : tx("API key is not set")}
+                {keyPending
+                  ? tx("API key pending save")
+                  : keyStored
+                    ? tx("✓ API key securely stored: ••••••••")
+                    : tx("API key is not set")}
               </span>
             </div>
             <div className={`${styles.offset} ${styles.actions}`}>

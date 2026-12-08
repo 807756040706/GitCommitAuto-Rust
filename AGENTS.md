@@ -1,53 +1,18 @@
-# GitCommitTool Rust 开发约定
+# Git Commit Auto development
 
-- 本项目是 GitCommitTool 的独立 OpenIDEA 适配，原 Kotlin 项目只作为参考，不修改其文件。
-- 使用 Rust、OpenIDEA 官方 Rust SDK 和 `wasm32-wasip2`；SDK 固定到 OpenIDEA v0.1.58，插件 API 1.21。
-- 工具窗口使用官方 `Body::Html`，沿用 IDEA 版设计；设置由配套 OpenIDEA 宿主扩展提供原生 React 页面，按 IDEA 原版截图还原布局；权限使用宿主原生界面。展示层通过有类型的消息交给 Rust 处理，不获得网络、进程或凭证访问。生成后只填入消息，不自动执行 Git commit、push 或修改暂存区。
-- 仅支持自定义 OpenAI 兼容 Chat Completions API；移除本机 Codex 进程调用及厂商预设。不读取、复制或输出 Codex 凭证，不执行 login/logout。
-- 只使用 `pending_commit` 返回的勾选文件和局部差异；不回退到整个仓库 diff。草稿变化后不得覆盖用户编辑。
-- 迭代标签由用户选择并由插件确定性合并，不允许模型自行生成标签。标签列表和选中项全局共享；正文、缓存和草稿所有权按项目隔离。任何 v1 项目转换为 v2 前必须完成全量标签迁移，迁移失败时不得覆盖原记录。
-- 异步任务和排队计时器按项目隔离；项目关闭时取消，执行自动生成前复查开关。草稿写入和持久化失败须分别反馈。
-- API Key 只使用宿主 secrets/keychain，不保存到 JSON、日志或插件包。
-- HTML 回执按项目和 frame client 隔离；快照需区分插件实例重建。错误应答不依赖快照成功，失联只允许显式重连，不自动重放操作。编辑正文保留空白，仅输出时规范化。
-- 验证：`cargo fmt --check`、`cargo test --locked`、`cargo clippy --locked --all-targets -- -D warnings`、`bash scripts/build.sh`。
-- 交付前使用 check 技能，说明真实验证范围；未执行的宿主运行或真实 API 验证不得宣称通过。
-
-- 设置页和面板齿轮统一到系统原生设置，使用配套宿主的 GitCommitAutoSettings 组件；普通配置仍走原生设置事务，保留既有配置键，仅使用全局配置，不显示作用域切换和重置按钮；旧项目覆盖不再生效，也不自动迁移。生成只读取宿主全局设置，不再让独立窗口存储覆盖。密钥始终由宿主安全凭证界面管理。
-
-- Commit 工具栏图标复用已注册的视图图标名称，避免宿主 0.1.58 菜单缓存异步命令 SVG 的占位图标；构建执行 manifest 回归检查。
-
-- Commit 工具栏仅贡献 generate，不再贡献 show；设置命令使用 host::open_settings(None)，禁止重新引入独立 HTML 设置入口。
-
-- 安装列表、侧边栏和 Commit 工具栏共用 `assets/icons/commit-tool-vector.svg`。图标使用平滑几何路径，禁止将小 PNG 逐像素转成 SVG；保留纯 SVG、16 KiB 上限和小尺寸预览验证。HTML 生成按钮按 IDEA 原版使用纯文字。
-
-- 用户确认的设置验收基准为 IDEA 的 Git Commit Auto：左右字段、可命名配置、新增/删除、单个密钥、校验并保存、三项功能开关、拼接选项、大提示词框；用户后续明确移除打赏和整个反馈区。不能把“同分组”视为布局还原完成。
-- 所有显示名称统一 Git Commit Auto，内部 id 保持 zhanghl.git-commit-tool；反馈区当前明确移除，不包含输入框和发送入口。不提供打赏入口或二维码。
-- 宿主扩展源码覆盖文件和补丁保存在 host/；只为本插件替换设置页面，不修改其他插件的页面。安装需配套宿主；官方 0.1.58 不能单独渲染该布局。命名配置密钥使用受限名称前缀，密钥值只进系统凭证存储，普通配置和名称索引不含密钥值。
-
-- 命名配置使用独立持久迁移标记；删除全部配置后不恢复旧服务入口。面板自动预览不得写入 Commit，Commit 自动填充有独立冷却并保留草稿保护。
-- 设置状态轮询一次只保留一个在途请求；异步保存、校验及取消的回执刷新全局状态。独立 Settings 窗口必须响应网络授权请求和关闭事件，关闭窗口时回收等待的授权，不能绕过权限直接请求。
-- 宿主密钥名称登记仅应用到动态前缀声明，固定名称密钥保持原值语义；卸载门禁同时覆盖两者。名称索引不可读时走宿主原有失败/重试流程，保留密钥、数据与安装包。宿主修改后同步 host/ 补丁及覆盖文件，并用 prepare.py --check 验证。
-
-- 插件面板启动时保持收起，不恢复历史展开状态；保留侧栏手动打开。面板不提供生成方式切换或“不添加标签”虚拟项。生成方式读取全局 configuration；全局拼接选项控制手动生成、预览、复制和填入，并且在自动填充关闭时仍可修改。
-
-- 设置的连接校验必须在任何持久写入之前完成，底部 Apply/OK 同样执行前置校验。候选密钥只作为短生命周期 IPC/请求头输入，禁止进入普通设置、日志、状态回执或插件存储；校验成功后才写入宿主安全凭证存储。使用结构化 requestId/success 配对结果，失败、取消、过期回执或已丢弃设置草稿不得触发保存。
-
-- API 流式正文来自真实 SSE 数据；Commit 增量更新必须以版本号比较交换，手动编辑后不再覆盖。配套宿主固定 0.1.58 的 changed-message revision 每次递增 1；更新宿主时须重验该契约。失败/取消只能恢复仍持有版本的原草稿。禁止通过定时拆字伪造流式；只在数据变化时更新预览。
-
-- 项目关闭只停止请求和计时器，不向无 client 上下文恢复草稿；已显示的部分结果可能保留。普通取消仅恢复仍持有版本的原始草稿，包含空白。
-
-- 取消命令只能标记取消并停止传输；原始计时器携带发起窗口 client，草稿恢复必须留给该计时器，禁止从其他窗口的取消上下文恢复。
-
-- 取消须有不写草稿的清理兜底：同项目仍有其他窗口时，关闭发起窗口只移除其定时器，宿主不会发 ProjectClosed。
-
-- 流式和取消计时器使用每轮唯一标识，事件精确匹配当前运行；重试可清理已取消任务，旧排队事件不得驱动新任务。
-
-- 每次显式重新生成均以当前提交框内容为新草稿基线；取消后若在恢复完成前立即重试，新任务取消/失败将恢复重试时的内容，不跨窗口推断第一次生成前的草稿。
-
-- 新增 API 配置只创建一份设置事务内的草稿，不进入已保存下拉列表；重复新增不会累积。校验成功且安全凭证写入成功后才持久化配置；取消新增或取消设置不创建配置。旧空草稿和未使用的厂商预设不再显示，已配置的 API 地址和密钥名称引用继续保留。
-
-- 密钥修改使用新安全存储槽，引用随配置一同保存，禁止在设置写入前覆盖活动配置的旧槽。宿主 useExternal 的 beforeSettings 阶段仅在所有前置验证通过后运行，写入后再次检查设置事务未被丢弃。
-
-- 三段工具面板对齐 IDEA：标签行内删除，不拼接标签区顶部和拼接标签区底部各有“复制／提交”；前者输出正文，后者遵循全局拼接设置。“提交”只填写草稿且复用变化保护。普通回执不使全体控件变灰、重建已有标签行或重置预览滚动。
-
-- “提交”先调用只打开界面的 `vcs.openCommitMessage`，不复用会修改勾选范围的 `vcs.commit` 或切换可见性的工具窗口动作。全局标签同步不依赖面板挂载。实际成功提交通过前置结果凭据清理，失败、取消、仅填入和过期回执不得清理；项目存储修订号防止相同正文的新一轮生成被旧回执删除。
+- Formal project: GitCommitTool-Rust. The original Kotlin GitCommitTool project is read-only. Temporary upstream checkouts, test projects and reviews belong in uniquely named system temporary directories and must be removed after delivery.
+- Target the official, unmodified OpenIDEA release. Rust, official SDK pinned to v0.1.58 / API 1.21, wasm32-wasip2. Never add a companion host patch or require a custom application binary.
+- Commit tool panel uses official Body::Html; settings use the official HTML dialog contribution. Preserve the IDEA layout. The panel entry is text Settings (设置 in Simplified Chinese), not a gear icon. All UI reads host::locale; message output language is an independent global setting. Untranslated strings fall back to English.
+- All settings and tag selection are global plugin storage. Generated output, draft ownership and caches remain per project. Never let a project-specific host setting override global plugin configuration.
+- Only custom OpenAI-compatible API URL, API key and model. No vendor presets or local Codex. Never read, print, copy or log Codex credentials or perform login/logout.
+- API keys go only to officially declared, write-only keychain slots. Candidate keys are request-local memory. Validate before creating a profile or storing a key. New configuration is one UI draft; repeated Add does not create entries. Reject stale settings snapshots, cancel closed drafts, and validate aggregate size before any persistence. Rotate keys into unused slots; preserve old referenced keys if saving fails.
+- Only pending_commit checked files/hunks may be sent. Never fall back to a repository-wide diff. Preserve user edits with the official revision CAS; do not assume the revision increases exactly once.
+- Submit only fills the Commit message, never invokes IDE commit/open/check actions: official v0.1.58 has no nonmutating universal opener. It never performs Git commit/push, formats files, stages files or changes selection. The user opens Commit manually when needed.
+- True SSE output only; no simulated typing. Use official timers and tasks. Settings validation must keep a cancellable Task alive. Closing projects stops work without writing into another window.
+- Before-commit bookkeeping plus VCS events may clear only after direct history progression and exactly one matching on-disk HEAD reflog commit record. Require no checked changes, unchanged message/Amend, a recent receipt and matching plugin result; use native revision CAS before preview cleanup. Missing logs/worktrees/ambiguous changes preserve results. Bookkeeping failure must not block commits. Same-text recreated empty drafts cannot be distinguished by the standard SDK.
+- Tags and selection are globally shared; migration of all legacy tag records must complete before stripping per-project tags. Corrupt/unknown records must remain untouched.
+- HTML runs sandboxed with allow-scripts: no window.confirm, prompt, alert, network or direct credentials access. Use typed messages and in-frame confirmation or host UI. Reconnect explicitly, never automatically repeat a mutation after timeout. Ordinary actions preserve DOM nodes, editor contents and scroll positions.
+- Only one generation icon on Commit toolbar. Reuse registered view icon ext:zhanghl.git-commit-tool/view-commit-tool. Use assets/icons/commit-tool-vector.svg throughout; no traced raster SVG, <=16 KiB.
+- No donation, feedback, provider selector, fake no-tag item, idle status footer or project/global settings switch. Plugin code never reveals its panel at startup; host window restoration remains host policy.
+- Verification: cargo fmt --check; cargo test --locked; cargo clippy --locked --all-targets -- -D warnings; bash scripts/build.sh. Use check skill before delivery. Test the package on the official host and distinguish source tests from installed runtime evidence.
+- Marketplace: public MIT source, signed .oiplugin via official openidea-plugin pack, release asset SHA256, publisher registration and registry PR. Keep signing keys outside the repository with mode 0600. A submitted PR is awaiting review, not a listed marketplace release.

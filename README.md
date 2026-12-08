@@ -1,90 +1,75 @@
-# Git Commit Auto · OpenIDEA
+# Git Commit Auto for OpenIDEA
 
-基于作者的 IDEA 插件 GitCommitTool，使用 Rust 和 OpenIDEA 官方 SDK 独立适配。原 Kotlin 项目不受影响。
+Generate commit messages from the changes checked in OpenIDEA's Commit panel. Built with Rust and the official OpenIDEA SDK, based on the author's original IDEA plugin.
 
-## 功能
+## Standard OpenIDEA
 
-- **自定义 API 配置**：仅使用用户填写的 OpenAI 兼容 Chat Completions 地址、密钥和模型；无厂商预设或本地 Codex 调用。支持命名配置，每项独立保存。
-- **全局共享的迭代标签和选中项**：所有项目共用列表和当前选择；支持单选、新增、删除、清空、从分支识别候选。重复添加选中已有标签。模型给出的方括号前缀会被移除，最终前缀只由用户所选标签决定。
-- **精确变更范围**：使用 OpenIDEA `pending_commit`，包含 Commit 面板勾选的文件和局部变更，不读取未勾选的完整仓库差异。勾选的新增文件也包含在内。
-- **预览和草稿保护**：支持编辑正文、复制和填入。生成期间消息、勾选内容或 Amend 改变时保留结果，不覆盖现有草稿。标签切换仅同步插件仍拥有的消息。
-- **流式 API 结果预览**：兼容 API 按真实 SSE 显示内容，不会将推理内容作为提交消息。支持取消和 180 秒超时。
-- **中英文生成和自定义提示词**：原插件的提示词保留在 `prompts/`。工具窗口复用 IDEA 版的“当前分支 → 标签列表 → 不拼接标签 → 拼接标签”布局和基于原图的小尺寸矢量图标，支持拖动或用方向键调整分区大小，跟随宿主主题。配套宿主的系统原生设置页按 IDEA 原版布局提供左右字段、单个密钥框、新增/删除配置、校验并保存和大提示词框；只使用全局配置，移除作用域切换、重置按钮、打赏和整个反馈区。
-- **可选自动生成**：默认关闭。启用并授予 `events.input` 后，用户执行 `vcs.commit` / `toolwindow.commit` 动作时，若消息为空且有勾选变更则生成；每个项目当前插件实例内 60 秒冷却。并非所有宿主打开面板的路径都会发出这两个动作，其他路径使用生成按钮。
+Version 0.3.0 targets **official OpenIDEA 0.1.58, plugin API 1.21**. No modified application or host patch is required.
 
-面板不显示常驻操作说明或空闲就绪提示；生成进度、操作结果和错误仍在需要时显示。
+- A three-part panel: global iteration tags, editable message without a tag, and preview with the selected tag.
+- Custom OpenAI-compatible Chat Completions endpoints only. Configure a URL, API key and model; no vendor presets or local AI process.
+- A separate settings dialog preserves the IDEA layout. Open it with the panel's **Settings** text button or **Git Commit Auto: Open settings** in Find Action. Configuration is global across projects.
+- New configurations remain drafts until validation succeeds. Failed validation never creates a profile or replaces the saved key. Keys stay in the operating system keychain.
+- Panel and settings UI follow the IDE language. Commit-message output language is independently selectable. Missing translations fall back to English.
+- Actual SSE output, cancellation and draft revision protection. No simulated character animation. Supported Aliyun and DeepSeek endpoints receive their protocol's thinking-disable parameter; other APIs receive standard Chat Completions fields.
 
-插件只生成和填写消息，不执行 Git commit/push，也不更改暂存区。实际提交和提交后消息清理由 OpenIDEA 管理。
+**Submit fills the commit message only.** If Commit is hidden, open it manually using your configured shortcut. The plugin never commits, pushes, stages changes, formats files or changes checkbox selection. Standard OpenIDEA 0.1.58 has no universal plugin action that only opens Commit without other side effects.
 
-正文可编辑并自动保存。上方“复制／提交”使用不带标签的正文；下方“复制／提交”使用预览内容，是否拼接标签遵循全局设置。“提交”仅填入 Commit 窗口，仍由用户检查后执行 Git 提交。三段面板默认比例沿用 IDEA，标签行内提供删除；普通操作不让全部按钮变灰，不重建列表或重置滚动位置。点击操作前会先保存最新编辑，生成过程中可以取消。
+The plugin never opens its panel during startup; OpenIDEA itself controls restoration of previously open tool windows.
 
-## 构建
+## Installation
 
-要求 Rust stable（支持 edition 2024）、`wasm32-wasip2` target，以及 Python 3.11+（或 Python 3.9+ 配合 `tomli`）。
+Install a signed `.oiplugin` using **Settings → Plugins → Install Plugin from Package File…**, or the marketplace once its listing is approved. Grant the requested capabilities, open a Git project and use **Settings** to add and validate an API configuration.
 
-```bash
+Only checked files and checked hunks from `pending_commit` are analyzed. Unchecked repository changes are not sent. Review generated text before committing in OpenIDEA.
+
+## Permissions and data
+
+| Capability | Purpose |
+| --- | --- |
+| `project.read` | Identify the project and read local HEAD reflog evidence for completion cleanup. |
+| `vcs.read` | Read the checked commit diff and verify commit history for result cleanup. |
+| `vcs.write` | Fill the native commit message using revision checks; no commit or staging operations. |
+| `storage` | Global settings, tags and selection; per-project generated message and ownership metadata. |
+| `events` | Generation timers, closed-project cancellation and VCS changes. |
+| `clipboard` | Copy generated text when requested or enabled. |
+| `secrets` (optional) | Store API keys in the OS keychain and insert them into authorized request headers. |
+| `net:ask` (optional) | Ask the IDE to allow the API domain the user configured. Send only prompts and checked diffs. |
+| `events.input` (optional) | Optional generation when a Commit action is invoked. |
+
+No process permission, telemetry, feedback sender or Codex credential access. API endpoints must use HTTPS, except loopback HTTP. URLs with credentials, queries or fragments are rejected. API validation sends only a small connection test, without project content.
+
+Up to 128 named configurations use 256 predefined secure credential slots. Key rotations retain earlier slots to protect in-flight requests; unused keys can be removed using the host's secret management. A full credential pool fails clearly rather than overwriting an active key.
+
+## Draft and completion behavior
+
+User edits, Amend changes or a changed selection stop automatic draft replacement. Global tag changes update only a draft still owned by the plugin. Generated output remains project-specific.
+
+The optional **Clear Git Commit Auto preview after a successful commit** check records the result before committing. Cleanup requires matching history and branch, exactly one new on-disk HEAD reflog entry proving a commit, no remaining checked changes, and unchanged message text and Amend state. The native message is cleared with a revision check, then the matching plugin preview is cleared. A failed revision check preserves the preview.
+
+Missing or rotated reflogs, linked worktrees, multi-root commits, changed hook messages, commits taking over a minute, disabled checks and newer plugin results retain the preview. The standard SDK cannot distinguish a newly recreated draft with identical text and an empty selection from the just-committed draft.
+
+## Upgrade from the experimental companion-host version
+
+Versions through 0.2.5 used a modified OpenIDEA application. Version 0.3.0 uses standard APIs and a different global settings store. Existing tag and generated-message records are retained. Old host configuration and keychain items are not erased. API profiles must be migrated and validated before use; arbitrary old dynamic key names cannot be accessed by a standard plugin. Never copy an API key into a settings JSON file.
+
+## Build and verify
+
+Requires Rust stable, `wasm32-wasip2`, and Python 3.11+ (or Python 3.9+ with `tomli`).
+
+```sh
 rustup target add wasm32-wasip2
-rustup component add rustfmt clippy
 cargo fmt --check
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 bash scripts/build.sh
 ```
 
-输出：
+The vendored official SDK is unchanged; `UPSTREAM.json` pins its Git blob hashes. The local build produces `dist/plugin.wasm` and an unsigned development package. A public release is signed using the official publisher tool:
 
-- `dist/plugin.wasm`
-- `dist/zhanghl.git-commit-tool-0.2.5.oiplugin`
-- 同名 `.sha256` 校验文件
+```sh
+openidea-plugin check .
+openidea-plugin pack . --key /secure/path/zhanghl.key --publisher zhanghl --out dist/zhanghl.git-commit-tool-0.3.0.oiplugin
+```
 
-SDK 源码固定为 OpenIDEA v0.1.58（API 1.21.0），在 `vendor/openidea-plugin` 中保留，`UPSTREAM.json` 记录上游 Git blob 哈希；打包时校验其完整性。打包脚本按白名单收集文件，验证 WASM 组件和清单引用。宿主侧安装检查结果见 [适配验证](docs/适配验证.md)。
-
-## 安装和使用
-
-1. 先按 [配套宿主说明](host/README.md) 构建并安装带原生设置扩展的 OpenIDEA 0.1.58。0.2.5 需要该扩展，单独安装插件包不能改变官方宿主的设置布局。
-2. **Settings → Plugins → 齿轮菜单 → Install Plugin from Package File…**，选择 `.oiplugin`。这是本地未签名开发包，尚未发布市场。
-3. 查看权限：基础权限用于读取项目、读取/填写提交草稿、保存标签和复制消息；API 配置授予 `secrets` 和对应域名。自定义域名通过 `net:ask` 由宿主询问，插件不绕过权限。
-4. 在系统设置新增并校验保存 API 配置，再手动打开右侧 **Git Commit Auto**。通过单选列表选择标签，或在列表下方输入名称后添加。
-5. Commit 面板勾选文件，点击插件 **生成 Commit 信息**，或 Commit 消息工具栏中唯一的插件图标 **Git Commit Auto: 生成提交信息**。“打开标签与预览”工具栏入口已移除；标签与预览仍在右侧工具面板使用。
-6. 检查最终预览和提交面板，再自行提交。首次使用没有标签时不会添加任何方括号前缀。
-
-从旧版升级后，如果已打开的 Commit 工具栏仍显示旧图标，重新打开该项目即可刷新；不需要重新登录 Codex。安装列表应显示版本 0.2.5。
-
-## API 配置
-
-点击 **Git Commit Auto 面板右上角的设置按钮**，或打开 **Settings → Plugins → Git Commit Auto**，进入同一个系统原生设置页。API 配置采用 IDEA 原版的左右字段布局，可新增、重命名、删除配置。地址接受基础 URL（例如 `https://example.com/v1`）或完整 `/chat/completions` 地址；每次只显示当前配置的一个密钥框。
-
-设置仅保存在**全局配置**，所有项目共用；旧项目配置不再覆盖全局值，也不自动迁移到全局。设置页不显示作用域切换或重置按钮。密钥在本机各项目间按配置标识共享，只进入宿主安全凭证存储；未保存的输入留在内存，取消设置会丢弃。删除配置保留其密钥，便于恢复误删配置；卸载插件会清理登记的密钥名称。已有显式保存的地址、模型和密钥引用继续可用，不读取或复制到普通设置。修改密钥使用新的安全存储项，配置保存失败时保留旧配置及旧密钥。
-
-**新增配置** 只打开一份待保存草稿，重复点击不会累计条目；草稿不显示在已保存下拉列表。完成校验与安全凭证写入后，配置才持久化并加入列表。可点击“取消新增”或取消设置丢弃输入。升级时隐藏旧空草稿和未使用的厂商预设，保留已有自定义配置以及已设置密钥的旧配置；下次保存写入清理后的列表。
-
-**校验并保存** 使用当前输入先测试连接，所有修改过的 API 配置及当前选中配置校验成功后，才保存设置和密钥；底部“应用／确定”使用相同门槛。401、网络错误、取消或超时均保留输入和原有已保存配置。候选密钥只在本次请求的内存中使用，校验成功后才写入宿主安全凭证存储。连接测试只发送测试文本，不读取项目差异或改写提交草稿。普通设置与安全凭证仍分步保存，校验通过后的存储失败会明确提示。生成使用全局设置中选中的配置。
-
-功能设置保留生成语言、面板自动生成、自动复制、提交窗口自动填充与拼接选项。面板自动生成只更新预览，切换标签也不覆盖手工消息；显式填入仍经过草稿变化检查。自定义提示词使用常驻大文本框。反馈区已整体移除，不包含输入或发送入口。
-
-升级前在独立窗口保存的配置记录仍保留为备份，但不会继续覆盖系统设置；已有值应转入系统设置对应项目。历史迁移结果见 [适配验证](docs/适配验证.md)。
-
-新安装的配置列表为空，地址和模型由用户填写。只接受 HTTPS 或本机 HTTP，地址不能包含账号密码、查询串、URL 片段。自定义 HTTP 仅允许 `localhost`、`127.0.0.1`、`[::1]`。
-
-生成方式统一读取全局设置里的配置名称，面板不再单独切换。启动或重新打开项目时面板保持收起，需要时点击侧栏图标打开。标签列表仅列实际标签；是否拼接由设置项统一控制，作用于生成、最终预览、复制和填入。宿主会按声明的权限询问外部域名访问。插件仅发送本次勾选差异及提示词，不发送标签历史或完整仓库。
-
-## 边界
-
-- 单次勾选差异最多约 200 KiB，宿主已截断时拒绝生成，避免对不完整改动作确定描述。
-- 缓存仅在差异、模型、提示词、语言和后端一致时复用；手动修改正文会使缓存失效。“重新生成”始终重新请求。
-- 生成失败、取消、输出截断、服务过滤或空输出时，仅恢复仍由插件持有版本的原草稿；用户手动编辑始终保留。
-- 标签列表和选中项全局共享；升级时合并旧项目标签并去重，首次打开项目的选中项优先。正文、缓存及草稿所有权按项目隔离，差异正文不保存。删除全部标签后不会重新导入旧记录。无法识别的状态版本或损坏数据不会被自动清空。
-- 不读取 IDEA PasswordSafe，也不自动迁移原插件的密钥；在 OpenIDEA API 设置中重新填写即可。
-- 最多保存 128 个命名 API 配置。宿主界面语言和生成语言独立；配套宿主不提供打赏和反馈功能。
-
-验证记录见 [适配验证](docs/适配验证.md)，架构见 [适配方案](docs/适配方案.md)。
-
-生成与输出：API 直接消费真实 SSE `delta.content`，收到正文就增量更新 Commit 和预览，不做逐字模拟。底部显示连接、生成、完成或失败状态，生成时点击状态可取消。用户编辑或改变勾选内容后停止覆盖；取消/失败仅恢复仍由插件持有的草稿。配套宿主仅在本插件存在 HTTP 流时缩短事件等待，专用流式计时器使用 50ms 周期，其他插件计时器不变。
-
-当前阿里云百炼/MaaS 配置固定发送 `enable_thinking: false`，DeepSeek 官方接口发送 `thinking.type: disabled`。未知兼容接口不擅自添加供应商参数。本地 Codex 生成已移除。
-
-关闭项目会停止网络请求和计时器；由于窗口已关闭，不再写回草稿，已经显示的部分结果可能保留。重新打开后请检查提交内容。
-
-密钥轮换会保留旧安全存储项，防止失败或并发保存破坏正在使用的配置。宿主最多登记 1024 个动态密钥名称，达到容量限制时保存失败且不新增配置；本版本不自动回收旧密钥。早期仅依赖厂商默认地址/模型、未显式保存这些字段的配置需重新填写；不会恢复未使用的厂商预设。
-
-“提交”会打开并聚焦 Commit 窗口，再填入对应内容；新增的 `ide.commands` 权限仅用于调用该界面入口，不执行 Git 提交或改变勾选范围。跨项目标签切换不要求先打开插件面板。实际 Git 提交成功后，清空提交开始前已有的插件正文、拼接预览及本次 Commit 消息；失败、取消或仅填入消息不清理。提交前正常修改措辞仍会在成功后清理，提交期间产生的新结果和新草稿受保护，标签与选中项保留。
+The signing key is not part of the project. Marketplace acceptance additionally requires the official registry's checks and maintainer review.

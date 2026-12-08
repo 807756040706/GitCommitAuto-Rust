@@ -13,24 +13,16 @@ class ManifestContract(unittest.TestCase):
         self.assertEqual([m['command'] for m in manifest['contributes']['menus'] if m['menu'] == 'commit.message'], ['generate'])
         self.assertNotIn('show', [c['id'] for c in manifest['contributes']['commands']])
 
-    def test_settings_has_one_current_entry_and_keeps_existing_keys(self):
-        import json
+    def test_standard_dialog_has_no_native_form_or_wildcard_secret(self):
         manifest = tomllib.loads((ROOT / 'plugin.toml').read_text())
-        settings = manifest['contributes']['settings']
-        self.assertEqual(settings['title'], 'Git Commit Auto')
-        self.assertFalse(settings.get('pages'))
-        self.assertEqual(settings['schema'], 'settings.schema.json')
-        properties = json.loads((ROOT / settings['schema']).read_text())['properties']
-        self.assertIn('language', properties)
-        self.assertIn('customPrompt', properties)
-        self.assertIn('customEndpoint', properties)
-        self.assertEqual(properties['configuration']['default'], 'api')
-        self.assertNotIn('enumOptions', properties['configuration'])
-        self.assertNotIn('codexModel', properties)
+        self.assertNotIn('settings', manifest['contributes'])
+        dialog = manifest['contributes']['dialogs'][0]
+        self.assertEqual(dialog['id'], 'settings-dialog')
+        self.assertTrue((ROOT / dialog['web']).is_file())
+        secrets = [x['name'] for x in manifest['contributes']['secrets']]
+        self.assertEqual(len(secrets), len(set(secrets)))
+        self.assertFalse(any('*' in name for name in secrets))
         self.assertNotIn('process:codex', manifest['capabilities']['optional'])
-        for provider in ['openai', 'deepseek', 'qwen', 'custom']:
-            self.assertEqual(properties[provider + 'Endpoint']['default'], '')
-            self.assertEqual(properties[provider + 'Model']['default'], '')
 
     def test_commit_toolbar_uses_registered_view_icon(self):
         manifest = tomllib.loads((ROOT / 'plugin.toml').read_text())

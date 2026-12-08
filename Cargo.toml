@@ -1,9 +1,9 @@
 [package]
 name = "git-commit-tool"
-version = "0.2.5"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
-description = "GitCommitTool for OpenIDEA: Codex, compatible APIs and iteration tags"
+description = "Git Commit Auto for standard OpenIDEA: custom APIs and global iteration tags"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

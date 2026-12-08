@@ -4,9 +4,9 @@ use openidea_plugin::{CommitChange, HttpResponse, mock::MockHost};
 #[test]
 fn connection_test_uses_native_profile_and_never_fills_commit_draft() {
     let h = setup();
-    h.set_setting("configuration", r#""openai""#);
-    h.set_setting("openaiEndpoint", r#""https://api.openai.com/v1""#);
-    h.set_setting("openaiModel", r#""gpt-4o-mini""#);
+    set_global("configuration", r#""openai""#);
+    set_global("openaiEndpoint", r#""https://api.openai.com/v1""#);
+    set_global("openaiModel", r#""gpt-4o-mini""#);
     h.on_fetch(|req| {
         let body = String::from_utf8(req.body.clone().unwrap()).unwrap();
         assert!(body.contains("Reply OK"));
@@ -30,9 +30,9 @@ fn connection_test_uses_native_profile_and_never_fills_commit_draft() {
 #[test]
 fn closing_project_cancels_connection_test() {
     let h = setup();
-    h.set_setting("configuration", r#""openai""#);
-    h.set_setting("openaiEndpoint", r#""https://api.openai.com/v1""#);
-    h.set_setting("openaiModel", r#""gpt-4o-mini""#);
+    set_global("configuration", r#""openai""#);
+    set_global("openaiEndpoint", r#""https://api.openai.com/v1""#);
+    set_global("openaiModel", r#""gpt-4o-mini""#);
     h.on_fetch(|_| {
         Ok(HttpResponse {
             status: 200,
@@ -119,7 +119,7 @@ fn row_delete_targets_clicked_tag_even_after_selection_changes() {
 #[test]
 fn panel_body_submit_omits_tag_and_keeps_draft_protection() {
     let h = setup();
-    h.set_setting("commitListenerMergeTag", "true");
+    set_global("commitListenerMergeTag", "true");
     let ctx = h.invocation();
     let (_, key) = project_key(&ctx).unwrap();
     let mut p = GitCommitTool::default();
@@ -297,8 +297,10 @@ fn setup() -> MockHost {
         "secrets",
         "net:api.openai.com",
     ]);
-    h.on_command("vcs.openCommitMessage", |_| Ok(None));
+    h.set_locale("zh-CN");
+    h.on_command("vcs.commit", |_| Ok(None));
     h.set_project_root(Some("/project"));
+    set_global("apiProfilesVersion", "0");
     h.set_commit_draft(Some(CommitDraft {
         revision: 1,
         changes: vec![CommitChange {
@@ -313,9 +315,9 @@ fn setup() -> MockHost {
     let (_, key) = project_key(&h.invocation()).unwrap();
     let mut s = ProjectState::fresh();
     s.backend = "openai".into();
-    h.set_setting("configuration", r#""openai""#);
-    h.set_setting("openaiEndpoint", r#""https://api.openai.com/v1""#);
-    h.set_setting("openaiModel", r#""gpt-4o-mini""#);
+    set_global("configuration", r#""openai""#);
+    set_global("openaiEndpoint", r#""https://api.openai.com/v1""#);
+    set_global("openaiModel", r#""gpt-4o-mini""#);
     s.add_tag("本次迭代").unwrap();
     tag_store::write(&s.tags, &s.selected).unwrap();
     save(&key, &s).unwrap();
@@ -468,7 +470,7 @@ fn closing_project_releases_running_task() {
 #[test]
 fn disabling_auto_generate_blocks_queued_timer() {
     let h = setup();
-    h.set_setting("autoGenerate", "false");
+    set_global("autoGenerate", "false");
     h.on_fetch(|_| panic!("disabled auto generation must not request network"));
     let mut p = GitCommitTool::default();
     p.auto_pending
@@ -491,7 +493,7 @@ fn no_tag_placeholder_cannot_be_a_tag() {
 #[test]
 fn auto_generation_timers_are_independent_per_project() {
     let h = setup();
-    h.set_setting("autoGenerate", "true");
+    set_global("autoGenerate", "true");
     let mut p = GitCommitTool::default();
     let action = Event::ActionPerformed(openidea_plugin::ActionPerformed {
         action: "vcs.commit".into(),
@@ -525,7 +527,7 @@ fn failed_post_write_storage_reports_that_draft_was_written() {
 #[test]
 fn cancelling_also_discards_queued_auto_generation() {
     let h = setup();
-    h.set_setting("autoGenerate", "true");
+    set_global("autoGenerate", "true");
     let ctx = h.invocation();
     let (_, key) = project_key(&ctx).unwrap();
     let mut p = GitCommitTool::default();
@@ -556,15 +558,15 @@ fn native_settings_are_authoritative_over_retired_dialog_storage() {
         "qwen":{"endpoint":"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions","model":"qwen-plus"},
         "custom":{"endpoint":"","model":""}}}).to_string();
     host::storage::set(&format!("preferences-{key}"), &saved).unwrap();
-    h.set_setting("language", r#""en""#);
-    h.set_setting("openaiModel", r#""current-model""#);
-    h.set_setting("autoGenerate", "false");
+    set_global("language", r#""en""#);
+    set_global("openaiModel", r#""current-model""#);
+    set_global("autoGenerate", "false");
     let config = configuration("api", &h.invocation()).unwrap();
     assert_eq!(config.language, "en");
     assert_eq!(config.model, "current-model");
     assert!(!auto_generate(&h.invocation()));
     assert_eq!(h.storage()[&format!("preferences-{key}")], saved);
-    h.set_setting("openaiModel", r#""changed-model""#);
+    set_global("openaiModel", r#""changed-model""#);
     assert_eq!(
         configuration("api", &h.invocation()).unwrap().model,
         "changed-model"
@@ -572,18 +574,18 @@ fn native_settings_are_authoritative_over_retired_dialog_storage() {
 }
 
 #[test]
-fn panel_gear_opens_the_single_native_settings_page() {
+fn panel_settings_text_opens_the_official_dialog() {
     let h = setup();
     let mut p = GitCommitTool::default();
     p.action("settings", &h.invocation()).unwrap();
-    assert_eq!(h.opened_settings(), vec![None]);
+    assert_eq!(h.revealed_views(), vec![settings::VIEW]);
 }
 
 #[test]
 fn local_login_is_rejected_and_incomplete_unused_settings_do_not_block_api() {
     let h = setup();
-    h.set_setting("customEndpoint", r#""not-yet-a-url""#);
-    h.set_setting("autoGenerate", "true");
+    set_global("customEndpoint", r#""not-yet-a-url""#);
+    set_global("autoGenerate", "true");
     assert!(configuration("codex", &h.invocation()).is_err());
     assert!(auto_generate(&h.invocation()));
     assert!(configuration("api", &h.invocation()).is_ok());
@@ -593,14 +595,17 @@ fn local_login_is_rejected_and_incomplete_unused_settings_do_not_block_api() {
 #[test]
 fn named_profiles_choose_their_own_key_and_accept_idea_base_urls() {
     let h = setup();
-    h.set_setting("apiProfiles", r#"[{"id":"first","name":"开发","endpoint":"https://api.openai.com/v1","model":"first-model","secret":"api-profile-first"},{"id":"second","name":"测试","endpoint":"https://api.openai.com/v1/chat/completions","model":"second-model","secret":"api-profile-second"}]"#);
-    h.set_setting("selectedApiProfile", r#""second""#);
-    h.set_secret("api-profile-first", "first-test-key");
-    h.set_secret("api-profile-second", "second-test-key");
+    set_global(
+        "apiProfiles",
+        r#"[{"id":"first","name":"开发","endpoint":"https://api.openai.com/v1","model":"first-model","secret":"key-first"},{"id":"second","name":"测试","endpoint":"https://api.openai.com/v1/chat/completions","model":"second-model","secret":"key-second"}]"#,
+    );
+    set_global("selectedApiProfile", r#""second""#);
+    h.set_secret("key-first", "first-test-key");
+    h.set_secret("key-second", "second-test-key");
     let c = configuration("api", &h.invocation()).unwrap();
     assert_eq!(c.model, "second-model");
     assert_eq!(c.endpoint, "https://api.openai.com/v1/chat/completions");
-    assert_eq!(c.secret, "api-profile-second");
+    assert_eq!(c.secret, "key-second");
     h.on_fetch(|req| {
         assert!(
             req.headers
@@ -619,20 +624,23 @@ fn named_profiles_choose_their_own_key_and_accept_idea_base_urls() {
     let project = h.invocation().project().unwrap();
     let mut transport = Transport::start("api", &c, "test", "test", &project).unwrap();
     assert_eq!(transport.poll().unwrap(), Some("OK".into()));
-    h.set_setting("selectedApiProfile", r#""first""#);
+    set_global("selectedApiProfile", r#""first""#);
     let c = configuration("api", &h.invocation()).unwrap();
     assert_eq!(c.endpoint, "https://api.openai.com/v1/chat/completions");
-    assert_eq!(c.secret, "api-profile-first");
+    assert_eq!(c.secret, "key-first");
 }
 
 #[test]
 fn malformed_named_profiles_do_not_reset_or_fall_back_to_local_login() {
     let h = setup();
-    h.set_setting("apiProfiles", r#"[{"id":"bad","name":"bad","endpoint":"https://example.com/v1","model":"m","secret":"unrelated-token"}]"#);
+    set_global(
+        "apiProfiles",
+        r#"[{"id":"bad","name":"bad","endpoint":"https://example.com/v1","model":"m","secret":"unrelated-token"}]"#,
+    );
     assert!(configuration("api", &h.invocation()).is_err());
     assert!(configuration("codex", &h.invocation()).is_err());
     assert!(
-        host::setting("apiProfiles")
+        settings::setting("apiProfiles")
             .unwrap()
             .contains("unrelated-token")
     );
@@ -641,7 +649,7 @@ fn malformed_named_profiles_do_not_reset_or_fall_back_to_local_login() {
 #[test]
 fn panel_auto_generate_preserves_commit_message_and_only_updates_preview() {
     let h = setup();
-    h.set_setting("panelAutoGenerate", "true");
+    set_global("panelAutoGenerate", "true");
     h.edit_commit_message("正在编写的提交消息");
     let mut p = GitCommitTool::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
@@ -659,7 +667,7 @@ fn automatic_fill_can_omit_tag_without_removing_the_selected_tag() {
     let h = setup();
     let mut p = GitCommitTool::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
-    h.set_setting("commitListenerMergeTag", "false");
+    set_global("commitListenerMergeTag", "false");
     p.generate_mode(&h.invocation(), false, true).unwrap();
     p.tick(&key).unwrap();
     assert_eq!(h.commit_draft().unwrap().message, "feat: update");
@@ -670,7 +678,7 @@ fn automatic_fill_can_omit_tag_without_removing_the_selected_tag() {
 #[test]
 fn preview_only_tag_changes_do_not_claim_the_manual_draft() {
     let h = setup();
-    h.set_setting("panelAutoGenerate", "true");
+    set_global("panelAutoGenerate", "true");
     h.edit_commit_message("手动消息");
     let mut p = GitCommitTool::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
@@ -703,8 +711,11 @@ fn settings_metadata_does_not_need_an_open_project_or_return_keys() {
 #[test]
 fn named_settings_migrate_legacy_panel_mode_visibly_and_use_edited_profile() {
     let h = setup();
-    h.set_setting("apiProfiles", r#"[{"id":"openai","name":"OpenAI","endpoint":"https://api.openai.com/v1","model":"edited-model","secret":"api-openai"}]"#);
-    h.set_setting("selectedApiProfile", r#""openai""#);
+    set_global(
+        "apiProfiles",
+        r#"[{"id":"openai","name":"OpenAI","endpoint":"https://api.openai.com/v1","model":"edited-model","secret":"api-openai"}]"#,
+    );
+    set_global("selectedApiProfile", r#""openai""#);
     let mut p = GitCommitTool::default();
     let snapshot = frame(&mut p, &h, serde_json::json!({"type":"ready"}));
     assert_eq!(snapshot["state"]["namedApi"], true);
@@ -718,8 +729,8 @@ fn named_settings_migrate_legacy_panel_mode_visibly_and_use_edited_profile() {
 #[test]
 fn commit_auto_fill_waits_for_panel_preview_and_has_an_independent_cooldown() {
     let h = setup();
-    h.set_setting("panelAutoGenerate", "true");
-    h.set_setting("autoGenerate", "true");
+    set_global("panelAutoGenerate", "true");
+    set_global("autoGenerate", "true");
     let ctx = h.invocation();
     let mut p = GitCommitTool::default();
     let (_, key) = project_key(&ctx).unwrap();
@@ -745,9 +756,9 @@ fn commit_auto_fill_waits_for_panel_preview_and_has_an_independent_cooldown() {
 #[test]
 fn deleting_all_named_profiles_does_not_restore_legacy_provider_modes() {
     let h = setup();
-    h.set_setting("apiProfilesVersion", "1");
-    h.set_setting("apiProfiles", "[]");
-    h.set_setting("selectedApiProfile", r#""""#);
+    set_global("apiProfilesVersion", "1");
+    set_global("apiProfiles", "[]");
+    set_global("selectedApiProfile", r#""""#);
     let mut p = GitCommitTool::default();
     let snapshot = frame(&mut p, &h, serde_json::json!({"type":"ready"}));
     assert_eq!(snapshot["state"]["namedApi"], true);
@@ -772,7 +783,7 @@ fn global_backend_overrides_a_saved_panel_choice() {
 #[test]
 fn manual_generation_preview_copy_and_tag_changes_honor_global_merge_switch() {
     let h = setup();
-    h.set_setting("commitListenerMergeTag", "false");
+    set_global("commitListenerMergeTag", "false");
     let (_, key) = project_key(&h.invocation()).unwrap();
     let mut p = GitCommitTool::default();
     p.generate(&h.invocation(), false).unwrap();
@@ -803,14 +814,14 @@ fn manual_generation_preview_copy_and_tag_changes_honor_global_merge_switch() {
 fn generation_completion_uses_the_latest_global_tag_policy() {
     for (initial, latest) in [(true, false), (false, true)] {
         let h = setup();
-        h.set_setting(
+        set_global(
             "commitListenerMergeTag",
             if initial { "true" } else { "false" },
         );
         let (_, key) = project_key(&h.invocation()).unwrap();
         let mut p = GitCommitTool::default();
         p.generate(&h.invocation(), false).unwrap();
-        h.set_setting(
+        set_global(
             "commitListenerMergeTag",
             if latest { "true" } else { "false" },
         );
@@ -827,8 +838,8 @@ fn generation_completion_uses_the_latest_global_tag_policy() {
 fn automatic_preview_copies_the_same_message_as_the_global_preview() {
     for merge in [true, false] {
         let h = setup();
-        h.set_setting("autoCopy", "true");
-        h.set_setting(
+        set_global("autoCopy", "true");
+        set_global(
             "commitListenerMergeTag",
             if merge { "true" } else { "false" },
         );
@@ -1092,7 +1103,7 @@ fn duplicate_generate_preserves_busy_status_and_automatic_errors_end_it() {
 #[test]
 fn clipboard_failure_does_not_revert_completed_stream_or_break_cached_result() {
     let h = setup();
-    h.set_setting("autoCopy", "true");
+    set_global("autoCopy", "true");
     let mut p = GitCommitTool::default();
     p.generate(&h.invocation(), false).unwrap();
     let (_, key) = project_key(&h.invocation()).unwrap();
@@ -1178,7 +1189,7 @@ fn no_presets_and_no_local_process_even_with_legacy_codex_selection() {
     let h =
         MockHost::install().with_capabilities(&["project.read", "vcs.read", "events", "storage"]);
     h.set_project_root(Some("/project"));
-    h.set_setting("configuration", r#""codex""#);
+    set_global("configuration", r#""codex""#);
     assert!(configuration("api", &h.invocation()).is_err());
     let mut p = GitCommitTool::default();
     let draft = serde_json::json!({"requestId":"retired", "backend":"codex", "model":"", "endpoint":"", "secret":"", "candidateKey":null}).to_string();
@@ -1192,9 +1203,12 @@ fn no_presets_and_no_local_process_even_with_legacy_codex_selection() {
 #[test]
 fn upgrading_past_empty_drafts_selects_the_existing_custom_profile() {
     let h = setup();
-    h.set_setting("configuration", r#""codex""#);
-    h.set_setting("apiProfiles", r#"[{"id":"empty","name":"新配置","endpoint":"","model":"","secret":"api-profile-empty"},{"id":"custom","name":"fshows","endpoint":"https://example.com/v1","model":"m","secret":"api-custom"}]"#);
-    h.set_setting("selectedApiProfile", r#""empty""#);
+    set_global("configuration", r#""codex""#);
+    set_global(
+        "apiProfiles",
+        r#"[{"id":"empty","name":"新配置","endpoint":"","model":"","secret":"key-empty"},{"id":"custom","name":"fshows","endpoint":"https://example.com/v1","model":"m","secret":"api-custom"}]"#,
+    );
+    set_global("selectedApiProfile", r#""empty""#);
     h.set_secret("api-custom", "synthetic-key");
     let config = configuration("api", &h.invocation()).unwrap();
     assert_eq!(config.model, "m");
@@ -1205,8 +1219,8 @@ fn upgrading_past_empty_drafts_selects_the_existing_custom_profile() {
 #[test]
 fn schema_defaults_do_not_hide_explicit_legacy_api_fields() {
     let h = setup();
-    h.set_setting("apiProfiles", "[]");
-    h.set_setting("apiProfilesVersion", "0");
+    set_global("apiProfiles", "[]");
+    set_global("apiProfilesVersion", "0");
     assert_eq!(
         configuration("api", &h.invocation()).unwrap().model,
         "gpt-4o-mini"
@@ -1216,10 +1230,13 @@ fn schema_defaults_do_not_hide_explicit_legacy_api_fields() {
 #[test]
 fn migrated_invalid_selection_is_not_silently_replaced_by_another_service() {
     let h = setup();
-    h.set_setting("apiProfilesVersion", "2");
-    h.set_setting("apiProfiles", r#"[{"id":"saved","name":"Saved","endpoint":"https://example.com/v1","model":"m","secret":"api-profile-saved"}]"#);
-    h.set_setting("selectedApiProfile", r#""missing""#);
-    h.set_secret("api-profile-saved", "synthetic");
+    set_global("apiProfilesVersion", "2");
+    set_global(
+        "apiProfiles",
+        r#"[{"id":"saved","name":"Saved","endpoint":"https://example.com/v1","model":"m","secret":"key-saved"}]"#,
+    );
+    set_global("selectedApiProfile", r#""missing""#);
+    h.set_secret("key-saved", "synthetic");
     assert!(configuration("api", &h.invocation()).is_err());
 }
 
@@ -1263,7 +1280,7 @@ fn malformed_global_or_legacy_tags_are_never_replaced_by_empty_defaults() {
 }
 
 #[test]
-fn submit_opens_commit_without_regenerating_or_changing_inclusion() {
+fn submit_fills_without_running_host_actions_or_changing_inclusion() {
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -1271,7 +1288,7 @@ fn submit_opens_commit_without_regenerating_or_changing_inclusion() {
     let h = setup();
     let opens = Arc::new(AtomicUsize::new(0));
     let counter = opens.clone();
-    h.on_command("vcs.openCommitMessage", move |_| {
+    h.on_command("vcs.commit", move |_| {
         counter.fetch_add(1, Ordering::SeqCst);
         Ok(None)
     });
@@ -1282,7 +1299,7 @@ fn submit_opens_commit_without_regenerating_or_changing_inclusion() {
     let before = h.commit_draft().unwrap();
     h.on_fetch(|_| panic!("submit must not regenerate"));
     p.action("apply-body", &h.invocation()).unwrap();
-    assert_eq!(opens.load(Ordering::SeqCst), 1);
+    assert_eq!(opens.load(Ordering::SeqCst), 0);
     assert_eq!(h.commit_draft().unwrap().message, "feat: update");
     assert_eq!(
         changes_hash(&h.commit_draft().unwrap()),
@@ -1312,107 +1329,6 @@ fn global_tag_refresh_updates_owned_commit_and_preview_without_touching_manual_t
     assert_eq!(load(&key).unwrap().message(), "[手工期间] feat: update");
 }
 
-fn capture_success(p: &mut GitCommitTool, h: &MockHost) -> String {
-    p.run_command(
-        "capture-commit",
-        &h.invocation(),
-        Some(
-            &serde_json::json!({
-                "root":"/project", "message":h.commit_draft().unwrap().message
-            })
-            .to_string(),
-        ),
-    )
-    .unwrap()
-    .unwrap()
-}
-
-#[test]
-fn actual_commit_completion_clears_only_captured_project_output_and_keeps_global_tags() {
-    let h = setup();
-    let mut p = GitCommitTool::default();
-    let (_, key) = project_key(&h.invocation()).unwrap();
-    p.generate(&h.invocation(), false).unwrap();
-    p.tick(&key).unwrap();
-    let ticket = capture_success(&mut p, &h);
-    assert!(!load(&key).unwrap().body.is_empty()); // capture/failure alone never clears
-    h.set_project_root(Some("/other"));
-    let (_, other) = project_key(&h.invocation()).unwrap();
-    let mut other_state = ProjectState::fresh();
-    other_state.body = "other draft".into();
-    save(&other, &other_state).unwrap();
-    assert_eq!(
-        p.run_command("finish-commit", &h.invocation(), Some(&ticket))
-            .unwrap()
-            .as_deref(),
-        Some("cleared")
-    );
-    let state = load(&key).unwrap();
-    assert!(
-        state.body.is_empty()
-            && state.baseline_message.is_empty()
-            && state.request_hash.is_empty()
-            && state.changes_hash.is_empty()
-    );
-    assert_eq!(state.selected, "本次迭代");
-    assert_eq!(load(&other).unwrap().body, "other draft");
-    assert!(
-        p.run_command("finish-commit", &h.invocation(), Some(&ticket))
-            .unwrap()
-            .is_none()
-    );
-}
-
-#[test]
-fn stale_commit_completion_preserves_new_generation_even_if_text_is_identical() {
-    let h = setup();
-    let mut p = GitCommitTool::default();
-    let (_, key) = project_key(&h.invocation()).unwrap();
-    p.generate(&h.invocation(), false).unwrap();
-    p.tick(&key).unwrap();
-    let ticket = capture_success(&mut p, &h);
-    p.generate(&h.invocation(), true).unwrap();
-    assert!(
-        p.run_command("finish-commit", &h.invocation(), Some(&ticket))
-            .unwrap()
-            .is_none()
-    );
-    p.tick(&key).unwrap();
-    assert!(
-        p.run_command("finish-commit", &h.invocation(), Some(&ticket))
-            .unwrap()
-            .is_none()
-    );
-    assert_eq!(load(&key).unwrap().body, "feat: update");
-}
-
-#[test]
-fn direct_commit_after_upgrade_migrates_tags_before_clearing_the_legacy_record() {
-    let h = MockHost::install().with_capabilities(&["storage", "project.read"]);
-    h.set_project_root(Some("/project"));
-    let (_, key) = project_key(&h.invocation()).unwrap();
-    let old = serde_json::json!({"version":1,"backend":"api","tags":["旧标签"],"selected":"旧标签","body":"feat: old"}).to_string();
-    host::storage::set(&key, &old).unwrap();
-    let mut p = GitCommitTool::default();
-    let ticket = p
-        .run_command(
-            "capture-commit",
-            &h.invocation(),
-            Some(r#"{"root":"/project","message":"[旧标签] feat: old"}"#),
-        )
-        .unwrap()
-        .unwrap();
-    p.run_command("finish-commit", &h.invocation(), Some(&ticket))
-        .unwrap();
-    assert_eq!(tag_store::load(&key).unwrap().selected, "旧标签");
-    assert!(load(&key).unwrap().body.is_empty());
-    host::storage::delete(tag_store::KEY).unwrap();
-    host::storage::set(&key, &old).unwrap();
-    host::storage::set("project-corrupt", "invalid").unwrap();
-    assert!(save(&key, &ProjectState::fresh()).is_err());
-    assert_eq!(h.storage()[&key], old);
-}
-
 #[test]
 fn global_tag_sync_does_not_require_opening_plugin_panel() {
     let h = setup();
@@ -1421,26 +1337,138 @@ fn global_tag_sync_does_not_require_opening_plugin_panel() {
     p.generate(&h.invocation(), false).unwrap();
     p.tick(&key).unwrap();
     tag_store::write(&["跨项目".into()], "跨项目").unwrap();
-    p.run_command("sync-global-tags", &h.invocation(), None)
-        .unwrap();
-    assert_eq!(h.commit_draft().unwrap().message, "[跨项目] feat: update");
-    p.run_command("sync-global-tags", &h.invocation(), None)
-        .unwrap();
+    p.handle_events(&[Event::Timer(format!("tag-sync-{key}"))], &h.invocation());
     assert_eq!(h.commit_draft().unwrap().message, "[跨项目] feat: update");
 }
 
+fn log_commit(id: &str, message: &str, parents: &[&str]) -> openidea_plugin::CommitInfo {
+    openidea_plugin::CommitInfo {
+        id: id.into(),
+        short_id: id.into(),
+        subject: message.into(),
+        body: String::new(),
+        parents: parents.iter().map(|s| s.to_string()).collect(),
+        author: "Test".into(),
+        author_email: "test@example.invalid".into(),
+        date: 0,
+    }
+}
+
 #[test]
-fn reviewed_commit_message_still_clears_the_pre_commit_output() {
+fn official_commit_event_clears_only_matching_checked_result() {
+    use openidea_plugin::commit::CommitChecks;
+    for operation in [
+        "commit: reviewed",
+        "reset: moving to new",
+        "checkout: moving to another",
+    ] {
+        let h = setup();
+        let mut p = GitCommitTool::default();
+        let (_, key) = project_key(&h.invocation()).unwrap();
+        p.generate(&h.invocation(), false).unwrap();
+        p.tick(&key).unwrap();
+        h.edit_commit_message("feat: reviewed wording");
+        h.set_vcs_reads(vec![log_commit("old", "previous", &[])], "", vec![], None);
+        let before = "zero old Test <test@example.invalid> 100 +0000\tcommit: previous\n";
+        h.add_file_bytes(".git/logs/HEAD", before.as_bytes());
+        p.check("track-result", &h.commit_draft().unwrap(), &h.invocation())
+            .unwrap();
+        p.handle_events(&[Event::VcsChanged("/project".into())], &h.invocation());
+        assert!(!load(&key).unwrap().body.is_empty());
+        h.set_vcs_reads(
+            vec![log_commit("new", "feat: reviewed wording", &["old"])],
+            "",
+            vec![],
+            None,
+        );
+        h.add_file_bytes(
+            ".git/logs/HEAD",
+            format!("{before}old new Test <test@example.invalid> 101 +0000\t{operation}\n")
+                .as_bytes(),
+        );
+        // Real host refreshes selected changes but leaves its message intact.
+        let mut draft = h.commit_draft().unwrap();
+        draft.changes.clear();
+        draft.revision += 7;
+        h.set_commit_draft(Some(draft));
+        p.handle_events(&[Event::VcsChanged("/project".into())], &h.invocation());
+        if operation.starts_with("commit:") {
+            assert!(load(&key).unwrap().body.is_empty());
+            assert!(h.commit_draft().unwrap().message.is_empty());
+            assert_eq!(load(&key).unwrap().selected, "本次迭代");
+        } else {
+            assert!(!load(&key).unwrap().body.is_empty());
+            assert_eq!(h.commit_draft().unwrap().message, "feat: reviewed wording");
+        }
+    }
+}
+
+#[test]
+fn proven_commit_preserves_a_new_manual_draft() {
+    use openidea_plugin::commit::CommitChecks;
     let h = setup();
     let mut p = GitCommitTool::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.generate(&h.invocation(), false).unwrap();
     p.tick(&key).unwrap();
-    h.edit_commit_message("feat: reviewed wording");
-    let ticket = capture_success(&mut p, &h);
-    p.run_command("finish-commit", &h.invocation(), Some(&ticket))
+    let message = h.commit_draft().unwrap().message;
+    h.set_vcs_reads(vec![log_commit("old", "previous", &[])], "", vec![], None);
+    let before = "zero old Test <test@example.invalid> 100 +0000\tcommit: previous\n";
+    h.add_file_bytes(".git/logs/HEAD", before.as_bytes());
+    p.check("track-result", &h.commit_draft().unwrap(), &h.invocation())
         .unwrap();
-    assert!(load(&key).unwrap().body.is_empty());
+    h.set_vcs_reads(
+        vec![log_commit("new", &message, &["old"])],
+        "",
+        vec![],
+        None,
+    );
+    h.add_file_bytes(
+        ".git/logs/HEAD",
+        format!("{before}old new Test <test@example.invalid> 101 +0000\tcommit: new\n").as_bytes(),
+    );
+    h.edit_commit_message("next manual draft");
+    p.handle_events(&[Event::VcsChanged("/project".into())], &h.invocation());
+    assert_eq!(h.commit_draft().unwrap().message, "next manual draft");
+    assert!(!load(&key).unwrap().body.is_empty());
+}
+
+#[test]
+fn official_commit_event_preserves_new_result_and_unrelated_history() {
+    use openidea_plugin::commit::CommitChecks;
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.generate(&h.invocation(), false).unwrap();
+    p.tick(&key).unwrap();
+    h.set_vcs_reads(vec![log_commit("old", "previous", &[])], "", vec![], None);
+    p.check("track-result", &h.commit_draft().unwrap(), &h.invocation())
+        .unwrap();
+    h.set_vcs_reads(
+        vec![log_commit("other", "unrelated checkout", &["old"])],
+        "",
+        vec![],
+        None,
+    );
+    p.handle_events(&[Event::VcsChanged("/project".into())], &h.invocation());
+    assert!(!load(&key).unwrap().body.is_empty());
+    p.check("track-result", &h.commit_draft().unwrap(), &h.invocation())
+        .unwrap();
+    let mut updated = load(&key).unwrap();
+    updated.body = "feat: another generation".into();
+    save(&key, &updated).unwrap();
+    h.set_vcs_reads(
+        vec![log_commit(
+            "new",
+            &h.commit_draft().unwrap().message,
+            &["other"],
+        )],
+        "",
+        vec![],
+        None,
+    );
+    p.handle_events(&[Event::VcsChanged("/project".into())], &h.invocation());
+    assert_eq!(load(&key).unwrap().body, "feat: another generation");
 }
 
 #[test]
@@ -1454,15 +1482,11 @@ fn first_global_tag_after_restart_updates_a_previously_untagged_draft() {
     assert_eq!(h.commit_draft().unwrap().message, "feat: update");
     let mut restarted = GitCommitTool::default();
     tag_store::write(&["首次标签".into()], "首次标签").unwrap();
-    restarted
-        .run_command("sync-global-tags", &h.invocation(), None)
-        .unwrap();
+    restarted.handle_events(&[Event::Timer(format!("tag-sync-{key}"))], &h.invocation());
     assert_eq!(h.commit_draft().unwrap().message, "[首次标签] feat: update");
     restarted.action("apply-body", &h.invocation()).unwrap();
     let mut restarted_again = GitCommitTool::default();
-    restarted_again
-        .run_command("sync-global-tags", &h.invocation(), None)
-        .unwrap();
+    restarted_again.handle_events(&[Event::Timer(format!("tag-sync-{key}"))], &h.invocation());
     assert_eq!(h.commit_draft().unwrap().message, "feat: update");
 }
 
@@ -1476,11 +1500,223 @@ fn tag_change_during_cancelled_regeneration_is_retried_after_cleanup() {
     p.generate(&h.invocation(), true).unwrap();
     assert!(p.running.contains_key(&key));
     tag_store::write(&["最新".into()], "最新").unwrap();
-    p.run_command("sync-global-tags", &h.invocation(), None)
-        .unwrap();
+    p.handle_events(&[Event::Timer(format!("tag-sync-{key}"))], &h.invocation());
     p.cancel(&key);
     p.tick(&key).unwrap();
-    p.run_command("sync-global-tags", &h.invocation(), None)
-        .unwrap();
+    p.handle_events(&[Event::Timer(format!("tag-sync-{key}"))], &h.invocation());
     assert_eq!(h.commit_draft().unwrap().message, "[最新] feat: update");
+}
+
+fn set_global(key: &str, raw: &str) {
+    let mut settings = crate::settings::read().unwrap();
+    settings[key] = serde_json::from_str(raw).unwrap();
+    host::storage::set(crate::settings::STORE, &settings.to_string()).unwrap();
+}
+
+fn settings_request(
+    p: &mut GitCommitTool,
+    h: &MockHost,
+    action: serde_json::Value,
+) -> serde_json::Value {
+    let mut request = action;
+    request["client"] = serde_json::json!("settings-test");
+    request["id"] = serde_json::json!(42);
+    p.handle(
+        settings::VIEW,
+        ViewEvent::Message(request.to_string()),
+        &h.invocation(),
+    )
+    .unwrap();
+    serde_json::from_str(&h.view_messages().last().unwrap().1).unwrap()
+}
+
+fn settings_save_request(base: &str) -> serde_json::Value {
+    serde_json::json!({"action":"save","base":base,"profile":{
+        "id":"","name":"My endpoint","endpoint":"https://api.openai.com/v1","model":"model-test","key":"candidate-test-key"},
+        "options":{"language":"zh","commitListenerMergeTag":true}})
+}
+
+#[test]
+fn official_settings_validate_before_creating_profile_or_storing_key() {
+    let h = setup();
+    h.declare_secret("key-000");
+    h.on_fetch(|_| {
+        Ok(HttpResponse {
+            status: 401,
+            headers: vec![],
+            body: vec![],
+        })
+    });
+    let mut p = GitCommitTool::default();
+    let snapshot = settings_request(&mut p, &h, serde_json::json!({"action":"load"}));
+    let before = h.storage();
+    let response = settings_request(
+        &mut p,
+        &h,
+        settings_save_request(snapshot["base"].as_str().unwrap()),
+    );
+    assert!(response["error"].as_str().unwrap().contains("401"));
+    assert_eq!(h.storage(), before);
+    assert!(!host::secret_is_set("key-000"));
+}
+
+#[test]
+fn official_settings_success_saves_global_profile_and_key_but_never_echoes_key() {
+    let h = setup();
+    h.declare_secret("key-000");
+    h.on_fetch(|_| {
+        Ok(HttpResponse {
+            status: 200,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: br#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#.to_vec(),
+        })
+    });
+    let mut p = GitCommitTool::default();
+    let snapshot = settings_request(&mut p, &h, serde_json::json!({"action":"load"}));
+    settings_request(
+        &mut p,
+        &h,
+        settings_save_request(snapshot["base"].as_str().unwrap()),
+    );
+    assert!(!host::secret_is_set("key-000"));
+    let timer = h
+        .timers()
+        .keys()
+        .find(|s| s.starts_with("settings-save-"))
+        .unwrap()
+        .clone();
+    p.handle_events(&[Event::Timer(timer)], &h.invocation());
+    assert!(!host::secret_is_set("key-000"));
+    settings_request(
+        &mut p,
+        &h,
+        serde_json::json!({"action":"finishSave","requestId":42,"key":"candidate-test-key"}),
+    );
+    assert!(host::secret_is_set("key-000"));
+    let profiles = preferences::named_profiles().unwrap();
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].model, "model-test");
+    assert!(
+        h.storage()
+            .values()
+            .all(|s| !s.contains("candidate-test-key"))
+    );
+    assert!(
+        h.view_messages()
+            .iter()
+            .all(|(_, s)| !s.contains("candidate-test-key"))
+    );
+    h.set_project_root(Some("/other-project"));
+    assert_eq!(preferences::named_profiles().unwrap()[0].id, profiles[0].id);
+    h.set_setting("selectedApiProfile", r#""wrong-project-override""#);
+    assert_eq!(preferences::selected_profile().unwrap().id, profiles[0].id);
+}
+
+#[test]
+fn ui_language_is_independent_of_generated_message_language() {
+    let h = setup();
+    h.set_locale("en");
+    set_global("language", r#""zh""#);
+    let mut p = GitCommitTool::default();
+    let reply = frame(&mut p, &h, serde_json::json!({"type":"ready"}));
+    assert_eq!(reply["state"]["locale"], "en");
+    assert_eq!(reply["state"]["translations"]["设置"], "Settings");
+    assert_eq!(
+        configuration("api", &h.invocation()).unwrap().language,
+        "zh"
+    );
+    let reply = settings_request(&mut p, &h, serde_json::json!({"action":"load"}));
+    assert_eq!(reply["translations"]["校验并保存"], "Validate and save");
+    h.set_locale("zh-CN");
+    assert_eq!(i18n::text("设置"), "设置");
+}
+
+#[test]
+fn validated_settings_cannot_save_after_cancel_or_with_a_different_key() {
+    for cancel in [false, true] {
+        let h = setup();
+        h.declare_secret("key-000");
+        h.on_fetch(|_| {
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: br#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#
+                    .to_vec(),
+            })
+        });
+        let mut p = GitCommitTool::default();
+        let snapshot = settings_request(&mut p, &h, serde_json::json!({"action":"load"}));
+        let before = h.storage();
+        settings_request(
+            &mut p,
+            &h,
+            settings_save_request(snapshot["base"].as_str().unwrap()),
+        );
+        let timer = h
+            .timers()
+            .keys()
+            .find(|s| s.starts_with("settings-save-"))
+            .unwrap()
+            .clone();
+        p.handle_events(&[Event::Timer(timer)], &h.invocation());
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&h.view_messages().last().unwrap().1)
+                .unwrap()["validated"],
+            true
+        );
+        if cancel {
+            h.cancel_tasks();
+        }
+        let reply = settings_request(
+            &mut p,
+            &h,
+            serde_json::json!({"action":"finishSave","requestId":42,"key":if cancel {"candidate-test-key"} else {"changed-key"}}),
+        );
+        assert!(reply["error"].is_string());
+        assert_eq!(h.storage(), before);
+        assert!(!host::secret_is_set("key-000"));
+    }
+}
+
+#[test]
+fn settings_clients_in_one_project_do_not_cancel_each_others_validation() {
+    let h = setup();
+    h.declare_secret("key-000");
+    h.on_fetch(|_| {
+        Ok(HttpResponse {
+            status: 200,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: br#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#.to_vec(),
+        })
+    });
+    let mut p = GitCommitTool::default();
+    let snapshot = settings_request(&mut p, &h, serde_json::json!({"action":"load"}));
+    settings_request(
+        &mut p,
+        &h,
+        settings_save_request(snapshot["base"].as_str().unwrap()),
+    );
+    for action in ["load", "cancel"] {
+        p.handle(
+            settings::VIEW,
+            ViewEvent::Message(
+                serde_json::json!({"client":"other-frame","id":7,"action":action}).to_string(),
+            ),
+            &h.invocation(),
+        )
+        .unwrap();
+    }
+    let timer = h
+        .timers()
+        .keys()
+        .find(|s| s.starts_with("settings-save-"))
+        .unwrap()
+        .clone();
+    p.handle_events(&[Event::Timer(timer)], &h.invocation());
+    settings_request(
+        &mut p,
+        &h,
+        serde_json::json!({"action":"finishSave","requestId":42,"key":"candidate-test-key"}),
+    );
+    assert!(host::secret_is_set("key-000"));
 }

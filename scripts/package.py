@@ -12,8 +12,6 @@ ROOT = Path(__file__).resolve().parent.parent
 manifest = tomllib.loads((ROOT / "plugin.toml").read_text())
 cargo = tomllib.loads((ROOT / "Cargo.toml").read_text())
 assert manifest["version"] == cargo["package"]["version"], "version mismatch"
-schema = json.loads((ROOT / manifest["contributes"]["settings"]["schema"]).read_text())
-assert schema["type"] == "object" and schema["properties"]
 assert manifest["engines"]["openidea"] == "^1.21"
 assert len({c["id"] for c in manifest["contributes"]["commands"]}) == len(manifest["contributes"]["commands"])
 assert all(m["command"] in {c["id"] for c in manifest["contributes"]["commands"]} for m in manifest["contributes"]["menus"])
@@ -27,18 +25,17 @@ for item in json.loads((sdk / "UPSTREAM.json").read_text())["files"]:
 
 files = {
     "plugin.toml": ROOT / "plugin.toml",
-    "settings.schema.json": ROOT / "settings.schema.json",
+    "ui/settings.html": ROOT / "ui/settings.html",
     "dist/plugin.wasm": ROOT / "dist/plugin.wasm",
     "README.md": ROOT / "README.md",
     "docs/适配方案.md": ROOT / "docs/适配方案.md",
     "docs/适配验证.md": ROOT / "docs/适配验证.md",
     "LICENSE": ROOT / "LICENSE",
     "NOTICE": ROOT / "NOTICE",
-    "host/README.md": ROOT / "host/README.md",
-    "host/OPENIDEA-LICENSE": ROOT / "host/OPENIDEA-LICENSE",
     "assets/icons/commit-tool-vector.svg": ROOT / "assets/icons/commit-tool-vector.svg",
     "OPENIDEA-SDK-LICENSE": sdk / "LICENSE",
 }
+files.update({str(path.relative_to(ROOT)): path for path in (ROOT / "locales").glob("*.json")})
 # Every manifest icon must be present and fit the host's package-icon bound.
 icons = [manifest["icon"], *(v["icon"] for v in manifest["contributes"]["views"]),
          *(c["icon"] for c in manifest["contributes"]["commands"] if c.get("icon", "").endswith(".svg"))]

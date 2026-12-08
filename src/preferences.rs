@@ -1,9 +1,9 @@
 //! Read the host-native settings. Credentials stay in host secrets.
 use crate::domain::{Config, validate_endpoint};
 use openidea_plugin::{Error, host};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct NamedProfile {
     pub id: String,
@@ -14,7 +14,7 @@ pub struct NamedProfile {
 }
 
 pub fn named_profiles() -> Result<Vec<NamedProfile>, Error> {
-    let raw = host::setting("apiProfiles").unwrap_or_else(|| "[]".into());
+    let raw = crate::settings::setting("apiProfiles").unwrap_or_else(|| "[]".into());
     if raw.len() > 256 * 1024 {
         return Err("API 配置过大".into());
     }
@@ -37,7 +37,7 @@ pub fn named_profiles() -> Result<Vec<NamedProfile>, Error> {
             || !(matches!(
                 p.secret.as_str(),
                 "api-openai" | "api-deepseek" | "api-qwen" | "api-custom"
-            ) || p.secret.strip_prefix("api-profile-").is_some_and(|id| {
+            ) || p.secret.strip_prefix("key-").is_some_and(|id| {
                 !id.is_empty()
                     && id.len() <= 64
                     && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
@@ -50,9 +50,9 @@ pub fn named_profiles() -> Result<Vec<NamedProfile>, Error> {
 }
 
 pub fn selected_profile() -> Result<NamedProfile, Error> {
-    let selected = host::setting_string("selectedApiProfile").unwrap_or_default();
-    let legacy = host::setting_string("configuration").unwrap_or_default();
-    let version = host::setting("apiProfilesVersion")
+    let selected = crate::settings::string("selectedApiProfile").unwrap_or_default();
+    let legacy = crate::settings::string("configuration").unwrap_or_default();
+    let version = crate::settings::setting("apiProfilesVersion")
         .and_then(|v| v.parse::<u32>().ok())
         .unwrap_or(0);
     let named = named_profiles()?;
@@ -63,8 +63,8 @@ pub fn selected_profile() -> Result<NamedProfile, Error> {
         ["openai", "deepseek", "qwen", "custom"]
             .into_iter()
             .filter_map(|id| {
-                let endpoint = host::setting_string(&format!("{id}Endpoint"))?;
-                let model = host::setting_string(&format!("{id}Model"))?;
+                let endpoint = crate::settings::string(&format!("{id}Endpoint"))?;
+                let model = crate::settings::string(&format!("{id}Model"))?;
                 Some(NamedProfile {
                     id: id.into(),
                     name: model.clone(),
@@ -125,10 +125,10 @@ pub struct Preferences {
 impl Preferences {
     fn native() -> Self {
         Self {
-            language: host::setting_string("language").unwrap_or_else(|| "zh".into()),
-            auto_copy: host::setting_bool("autoCopy").unwrap_or(false),
-            use_custom_prompt: host::setting_bool("useCustomPrompt").unwrap_or(false),
-            custom_prompt: host::setting_string("customPrompt").unwrap_or_default(),
+            language: crate::settings::string("language").unwrap_or_else(|| "zh".into()),
+            auto_copy: crate::settings::boolean("autoCopy").unwrap_or(false),
+            use_custom_prompt: crate::settings::boolean("useCustomPrompt").unwrap_or(false),
+            custom_prompt: crate::settings::string("customPrompt").unwrap_or_default(),
         }
     }
 
@@ -164,6 +164,7 @@ impl Preferences {
 }
 
 pub fn load() -> Result<Preferences, Error> {
+    crate::settings::read()?;
     Ok(Preferences::native())
 }
 
@@ -176,6 +177,9 @@ pub fn complete_endpoint(raw: &str) -> Result<String, Error> {
     } else {
         format!("{raw}/chat/completions")
     };
+    if url.len() > 2048 {
+        return Err("API 地址过长".into());
+    }
     validate_endpoint(&url)?;
     Ok(url)
 }

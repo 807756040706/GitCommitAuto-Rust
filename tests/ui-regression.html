@@ -74,6 +74,19 @@ function bridge(initialError) {
   check(h.calls.some(r=>r.event.type==='deleteTag'&&r.event.value==='第二个标签'),'row delete lost its target during a slow save');
   check(d.querySelector('.tag')===firstRow,'deleting a tag recreated surviving rows');
   passed.push('IDEA sections, distinct submit actions and stable tag rows');
+  const english=await (await fetch('../locales/en.json')).json();
+  h.state.locale='en';h.state.translations=english;h.emit();
+  check(d.querySelector('[data-action=settings]').textContent==='Settings','settings entry does not follow host locale');
+  check(d.querySelector('[data-action=apply]').textContent==='Submit','submit entry does not follow host locale');
+  check(d.querySelector('.tag').textContent.includes('验收'),'locale changed the user tag');
+  const localizedCopy=d.querySelector('[data-action=copy-body]');localizedCopy.click();
+  await wait(()=>localizedCopy.textContent==='Copied');
+  h.state.locale='zh-CN';h.state.translations={};h.emit();
+  check(localizedCopy.textContent==='已复制','copy feedback did not change language');
+  await wait(()=>localizedCopy.textContent==='复制');
+  check(d.querySelector('[data-action=settings]').textContent==='设置','settings entry failed to return to Chinese');
+  passed.push('host locale updates settings, submit and copy feedback without translating user tags');
+
   h.state.body=Array.from({length:80},(_,i)=>`line ${i}`).join('\n');h.state.preview=`[${h.state.selected}] ${h.state.body}`;h.emit();
   const area=d.getElementById('preview');area.scrollTop=180;area.setSelectionRange(5,12);
   const top=area.scrollTop, height=d.getElementById('sections').getBoundingClientRect().height;

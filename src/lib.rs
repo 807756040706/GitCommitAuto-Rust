@@ -1,6 +1,9 @@
+mod completion;
 mod domain;
+mod i18n;
 mod preferences;
 mod providers;
+mod settings;
 mod tag_store;
 mod ui;
 
@@ -15,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 const VIEW: &str = "commit-tool";
-// Official SDK minimum; the companion host accelerates only this namespaced stream timer.
+// Official SDK timer minimum; each tick drains real received SSE chunks.
 const STREAM_INTERVAL_MS: u32 = 250;
 
 struct Running {
@@ -43,9 +46,18 @@ impl Running {
         }
         match host::set_commit_message(self.expected_revision, text) {
             Ok(()) => {
-                // Pinned OpenIDEA 0.1.58 increments once for a changed message; concurrent edits make the next CAS stale.
-                self.expected_revision += 1;
-                self.last_written = text.to_owned();
+                // The official API does not specify how many store observers advance the revision.
+                // Read it back only while the message, selection and Amend still match our write.
+                let after = current_draft()?;
+                if after.message.trim() != text.trim()
+                    || changes_hash(&after) != changes_hash(&self.draft)
+                    || after.amend != self.draft.amend
+                {
+                    self.streaming_blocked = true;
+                } else {
+                    self.expected_revision = after.revision;
+                    self.last_written = text.to_owned();
+                }
                 Ok(())
             }
             Err(Error::Stale) => {
@@ -63,7 +75,7 @@ impl Running {
                 host::set_commit_message(self.expected_revision, &self.draft.message)
                 && !matches!(error, Error::Stale)
             {
-                host::notify(
+                notify(
                     NotificationLevel::Warning,
                     "Git Commit Auto",
                     "未能恢复原草稿，请检查提交框中的部分结果",
@@ -77,11 +89,25 @@ fn generation_status(text: &str, detail: &str, busy: bool) {
     let _ = host::set_window_status_item(
         "generation",
         &openidea_plugin::StatusItem {
-            text: format!("Git Commit Auto · {text}"),
-            tooltip: Some(detail.into()),
+            text: format!("Git Commit Auto · {}", i18n::text(text)),
+            tooltip: Some(i18n::text(detail)),
             command: busy.then(|| "cancel".into()),
         },
     );
+}
+
+fn notify(level: NotificationLevel, title: &str, body: &str) {
+    host::notify(level, &i18n::text(title), &i18n::text(body));
+}
+
+fn begin_task(title: &str, cancellable: bool) -> host::Task {
+    host::begin_task(&i18n::text(title), cancellable)
+}
+fn confirm(title: &str, body: &str) -> Result<bool, Error> {
+    host::confirm(&i18n::text(title), body)
+}
+fn input(title: &str, initial: Option<&str>) -> Result<Option<String>, Error> {
+    host::input(&i18n::text(title), initial)
 }
 
 struct SettingsTest {
@@ -97,6 +123,7 @@ pub struct GitCommitTool {
     running: HashMap<String, Running>,
     statuses: HashMap<String, String>,
     observed_selection: HashMap<String, (String, bool)>,
+    observed_locale: HashMap<String, String>,
     auto_attempts: HashMap<String, Instant>,
     panel_attempts: HashMap<String, Instant>,
     auto_pending: HashSet<String>,
@@ -104,6 +131,7 @@ pub struct GitCommitTool {
     generation_serial: u64,
     ui_epoch: Option<String>,
     settings_tests: HashMap<String, SettingsTest>,
+    settings_dialog: settings::Dialog,
     settings_statuses: HashMap<String, String>,
     settings_results: HashMap<String, (String, bool)>,
 }
@@ -153,11 +181,11 @@ fn current_backend(state: &mut ProjectState) {
     state.backend = "api".into();
 }
 fn merge_tag_enabled() -> bool {
-    host::setting_bool("commitListenerMergeTag").unwrap_or(true)
+    settings::boolean("commitListenerMergeTag").unwrap_or(true)
 }
 
 fn auto_generate(ctx: &Invocation) -> bool {
-    ctx.project().is_some() && host::setting_bool("autoGenerate").unwrap_or(false)
+    ctx.project().is_some() && settings::boolean("autoGenerate").unwrap_or(false)
 }
 
 impl GitCommitTool {
@@ -180,7 +208,7 @@ impl GitCommitTool {
             return Err("本项目已有连接测试，请先取消或等待完成".into());
         }
         self.settings_results.remove(&key);
-        let task = host::begin_task("Git Commit Auto：测试连接", true);
+        let task = begin_task("Git Commit Auto：测试连接", true);
         let transport = Transport::start_with_key(
             backend,
             config,
@@ -210,7 +238,7 @@ impl GitCommitTool {
     fn settings_test_status(&mut self, key: &str, testing: bool, status: &str) {
         self.settings_statuses.insert(key.into(), status.into());
         if !testing {
-            host::notify(NotificationLevel::Info, "Git Commit Auto", status);
+            notify(NotificationLevel::Info, "Git Commit Auto", status);
         }
     }
 
@@ -342,7 +370,7 @@ impl GitCommitTool {
             return Ok(());
         }
         generation_status("正在连接…", "正在连接生成服务；点击取消", true);
-        let task = host::begin_task("Git Commit Auto：生成提交信息", true);
+        let task = begin_task("Git Commit Auto：生成提交信息", true);
         task.report(0, None, Some("正在连接生成服务"));
         let transport = Transport::start(&state.backend, &config, &system, &user, &project)?;
         self.generation_serial += 1;
@@ -494,7 +522,7 @@ impl GitCommitTool {
                         "生成完成，草稿或勾选变更已变化，已停止覆盖；结果保留在预览中",
                     );
                     generation_status("结果已保留", "草稿发生变化，未覆盖用户编辑", false);
-                    host::notify(
+                    notify(
                         NotificationLevel::Warning,
                         "Git Commit Auto",
                         "草稿已变化，生成结果保留在插件面板中，未覆盖提交消息",
@@ -565,7 +593,7 @@ impl GitCommitTool {
         let mut state = load(&key)?;
         match action {
             "add" => {
-                if let Some(tag) = host::input("新增迭代标签（重复名称会选中已有标签）", None)?
+                if let Some(tag) = input("新增迭代标签（重复名称会选中已有标签）", None)?
                 {
                     state.add_tag(&tag)?;
                 } else {
@@ -579,7 +607,7 @@ impl GitCommitTool {
                     .ok_or("当前分支不可用")?;
                 let tag =
                     domain::branch_tag(&branch).ok_or("该分支没有可识别的迭代名称，请手动新增")?;
-                if let Some(tag) = host::input("从分支提取的标签，确认后添加并选中", Some(&tag))?
+                if let Some(tag) = input("从分支提取的标签，确认后添加并选中", Some(&tag))?
                 {
                     state.add_tag(&tag)?;
                 } else {
@@ -590,16 +618,20 @@ impl GitCommitTool {
                 if state.selected.is_empty() {
                     return Err("请先选择要删除的标签".into());
                 }
-                if !host::confirm("删除迭代标签", &format!("删除「{}」？", state.selected))?
-                {
+                if !confirm(
+                    "删除迭代标签",
+                    &format!("{} \"{}\"?", i18n::text("删除"), state.selected),
+                )? {
                     return Ok(());
                 }
                 state.tags.retain(|t| t != &state.selected);
                 state.selected.clear();
             }
             "clear" => {
-                if !host::confirm("清空全局标签", "清空全部迭代标签？所有项目都会同步清空。")?
-                {
+                if !confirm(
+                    "清空全局标签",
+                    &i18n::text("清空全部迭代标签？所有项目都会同步清空。"),
+                )? {
                     return Ok(());
                 }
                 state.tags.clear();
@@ -653,10 +685,14 @@ impl GitCommitTool {
     }
 
     fn action(&mut self, id: &str, ctx: &Invocation) -> Result<(), Error> {
+        self.settings_dialog.sweep();
+        if let Ok((_, key)) = project_key(ctx) {
+            let _ = host::schedule(&format!("tag-sync-{key}"), 1000);
+        }
         match id {
             "generate" => self.generate(ctx, false),
             "regenerate" => self.generate(ctx, true),
-            "settings" => host::open_settings(None),
+            "settings" => host::reveal_view(settings::VIEW),
             "test-connection" => self.test_connection(ctx),
             "cancel-connection-test" => {
                 let (_, key) = project_key(ctx)?;
@@ -698,7 +734,6 @@ impl GitCommitTool {
                 if state.body.trim().is_empty() {
                     return Err("还没有可填入的提交信息".into());
                 }
-                host::execute_command("vcs.openCommitMessage", None)?;
                 apply_saved_with_tag(&mut state, id == "apply" && merge_tag_enabled())?;
                 self.observed_selection
                     .insert(key.clone(), (state.selected.clone(), merge_tag_enabled()));
@@ -715,6 +750,7 @@ impl Plugin for GitCommitTool {
     fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
         host::subscribe(EventKind::SettingsChanged)?;
         host::subscribe(EventKind::ProjectClosed)?;
+        host::subscribe(EventKind::VcsChanged)?;
         if _ctx.has("events.input") {
             let _ = host::subscribe(EventKind::ActionPerformed);
         }
@@ -726,67 +762,7 @@ impl Plugin for GitCommitTool {
         ctx: &Invocation,
         arg: Option<&str>,
     ) -> Result<Option<String>, Error> {
-        if id == "sync-global-tags" {
-            let (_, key) = project_key(ctx)?;
-            self.sync_global_selection(&key)?;
-            return Ok(None);
-        }
-        if id == "capture-commit" {
-            #[derive(serde::Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Capture {
-                root: String,
-                message: String,
-            }
-            let input: Capture = serde_json::from_str(
-                arg.filter(|s| s.len() <= domain::MAX_MESSAGE * 2)
-                    .ok_or("提交参数无效")?,
-            )
-            .map_err(|_| Error::Invalid("提交参数无效".into()))?;
-            let (project, key) = project_key(ctx)?;
-            if project.root()? != input.root || self.running.contains_key(&key) {
-                return Ok(None);
-            }
-            let Some(raw) = host::storage::get(&key)? else {
-                return Ok(None);
-            };
-            let state = ProjectState::decode(&raw)?;
-            if state.body.trim().is_empty() || input.message.trim().is_empty() {
-                return Ok(None);
-            }
-            return Ok(Some(
-                serde_json::json!({"root": input.root, "digest": hash(&raw)}).to_string(),
-            ));
-        }
-        if id == "finish-commit" {
-            #[derive(serde::Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Receipt {
-                root: String,
-                digest: String,
-            }
-            let receipt: Receipt =
-                serde_json::from_str(arg.filter(|s| s.len() <= 8192).ok_or("提交回执无效")?)
-                    .map_err(|_| Error::Invalid("提交回执无效".into()))?;
-            let key = format!("project-{}", hash(&receipt.root));
-            if self.running.contains_key(&key) {
-                return Ok(None);
-            }
-            let Some(raw) = host::storage::get(&key)? else {
-                return Ok(None);
-            };
-            if hash(&raw) != receipt.digest {
-                return Ok(None);
-            }
-            // The host calls this only for a successful Git operation. Compare the exact
-            // pre-commit record so an older completion can never clear newer output.
-            save(&key, &ProjectState::fresh())?;
-            self.auto_pending.remove(&key);
-            host::cancel_schedule(&format!("auto-{key}"));
-            self.statuses.remove(&key);
-            host::refresh_view(VIEW);
-            return Ok(Some("cleared".into()));
-        }
+        self.settings_dialog.sweep();
         if id == "test-connection" && arg.is_some() {
             #[derive(serde::Deserialize)]
             #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -861,14 +837,18 @@ impl Plugin for GitCommitTool {
                 serde_json::json!({"busy":busy, "status":status, "secrets":secrets, "result":result}).to_string(),
             ));
         }
-        self.action(id, ctx)?;
+        self.action(id, ctx)
+            .map_err(|e| Error::Failed(i18n::text(&e.to_string())))?;
         Ok(None)
     }
     fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
         for event in events {
+            self.settings_dialog.sweep();
             match event {
                 Event::ProjectClosed(root) => {
                     let key = format!("project-{}", hash(root));
+                    self.settings_dialog.cancel(&key);
+                    host::cancel_schedule(&format!("tag-sync-{key}"));
                     // The window has already closed; stop I/O without issuing draft writes to another window.
                     if let Some(run) = self.running.remove(&key) {
                         run.transport.cancel();
@@ -896,6 +876,34 @@ impl Plugin for GitCommitTool {
                         generation_status("已取消", "已停止输出，请检查提交草稿", false);
                     }
                 }
+                Event::VcsChanged(_) => {
+                    if let Ok((_, key)) = project_key(ctx) {
+                        if !self.running.contains_key(&key) {
+                            let _ = completion::finish(ctx);
+                        }
+                        let _ = self.sync_global_selection(&key);
+                        let _ = host::schedule(&format!("tag-sync-{key}"), 1000);
+                    }
+                }
+                Event::Timer(id) if id.starts_with("tag-sync-") => {
+                    if let Ok((_, key)) = project_key(ctx)
+                        && id == &format!("tag-sync-{key}")
+                    {
+                        let _ = self.sync_global_selection(&key);
+                        if !self.running.contains_key(&key) {
+                            let _ = completion::finish(ctx);
+                        }
+                        let locale = host::locale();
+                        if self.observed_locale.get(&key) != Some(&locale) {
+                            self.observed_locale.insert(key.clone(), locale);
+                            let _ = self.send_snapshot(ctx, None, None);
+                        }
+                        let _ = host::schedule(id, 1000);
+                    }
+                }
+                Event::Timer(id) if id.starts_with("settings-save-") => {
+                    self.settings_dialog.tick(id);
+                }
                 Event::Timer(id) if id.starts_with("settings-test-") => {
                     self.tick_settings_test(id.trim_start_matches("settings-test-"));
                 }
@@ -908,7 +916,7 @@ impl Plugin for GitCommitTool {
                         && let Err(e) = self.tick(&key)
                     {
                         self.status(&key, e.to_string());
-                        host::notify(
+                        notify(
                             NotificationLevel::Warning,
                             "Git Commit Auto",
                             &e.to_string(),
@@ -999,13 +1007,12 @@ impl GitCommitTool {
             "project": key, "id": reply.map(|r| r.0), "client": reply.map(|r| r.1),
             "epoch": epoch, "serial": self.ui_serial, "error": error,
             "state": {
-                "branch": branch, "backend": state.backend, "namedApi": named_api(),
+                "locale": host::locale(), "translations": i18n::catalog(), "branch": branch, "backend": state.backend, "namedApi": named_api(),
                 "tags": state.tags, "selected": state.selected,
                 "body": body, "mergeTag": merge_tag_enabled(),
                 "preview": domain::merge_tag(body, if merge_tag_enabled() { &state.selected } else { "" }),
                 "busy": run.is_some(),
-                "status": self.statuses.get(&key).map(String::as_str)
-                    .unwrap_or_default()
+                "status": i18n::text(self.statuses.get(&key).map(String::as_str).unwrap_or_default())
             }
         });
         host::post_view_message(VIEW, &message.to_string())
@@ -1021,7 +1028,7 @@ impl GitCommitTool {
         }
         match event {
             ui::Event::Ready => {
-                if host::setting_bool("panelAutoGenerate").unwrap_or(false)
+                if settings::boolean("panelAutoGenerate").unwrap_or(false)
                     && !self.running.contains_key(&key)
                     && self
                         .panel_attempts
@@ -1056,7 +1063,10 @@ impl GitCommitTool {
                 if !state.tags.contains(&value) {
                     return Err("标签已变化，请检查后重试".into());
                 }
-                if host::confirm("删除迭代标签", &format!("删除「{value}」？"))? {
+                if confirm(
+                    "删除迭代标签",
+                    &format!("{} \"{value}\"?", i18n::text("删除")),
+                )? {
                     state.tags.retain(|tag| tag != &value);
                     if state.selected == value {
                         state.selected.clear();
@@ -1077,16 +1087,28 @@ impl Views for GitCommitTool {
         _viewport: Option<Viewport>,
         ctx: &Invocation,
     ) -> Result<View, Error> {
+        self.settings_dialog.sweep();
         let Ok((_, key)) = project_key(ctx) else {
-            return Ok(View::message(
+            return Ok(View::message(&i18n::text(
                 "打开 Git 项目后，在 Commit 面板勾选变更，再生成提交信息。",
-            ));
+            )));
         };
+        let _ = host::schedule(&format!("tag-sync-{key}"), 1000);
         self.sync_global_selection(&key)?;
         self.send_snapshot(ctx, None, None)?;
         Ok(View::new(Body::Html(ui::document(&key))))
     }
     fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
+        self.settings_dialog.sweep();
+        if view == settings::VIEW {
+            if let ViewEvent::Message(text) = event {
+                return self.settings_dialog.handle(&text, ctx);
+            }
+            // The standard SDK does not expose the closing window's client id.
+            // Saving requires a second acknowledgement from the originating HTML frame;
+            // closed frames cannot commit a completed validation. Pending memory expires.
+            return Ok(());
+        }
         if view != VIEW {
             return Err("未知插件面板".into());
         }
@@ -1098,7 +1120,7 @@ impl Views for GitCommitTool {
                     return Err("项目已切换，请重新打开插件面板".into());
                 }
                 let result = self.frame_event(request.event, ctx);
-                let error = result.err().map(|e| e.to_string());
+                let error = result.err().map(|e| i18n::text(&e.to_string()));
                 if let Err(refresh_error) =
                     self.send_snapshot(ctx, Some((request.id, &request.client)), error.clone())
                 {
@@ -1144,7 +1166,28 @@ impl Views for GitCommitTool {
     }
 }
 
-register_plugin!(GitCommitTool, views);
+impl openidea_plugin::commit::CommitChecks for GitCommitTool {
+    fn check(
+        &mut self,
+        _check: &str,
+        draft: &CommitDraft,
+        ctx: &Invocation,
+    ) -> Result<Vec<openidea_plugin::commit::CommitProblem>, Error> {
+        if let Ok((_, key)) = project_key(ctx)
+            && !self.running.contains_key(&key)
+            && let Err(error) = completion::capture(draft, ctx)
+        {
+            notify(
+                NotificationLevel::Warning,
+                "Git Commit Auto",
+                &format!("无法记录提交完成状态，预览将保留：{error}"),
+            );
+        }
+        Ok(Vec::new())
+    }
+}
+
+register_plugin!(GitCommitTool, views, commit_checks);
 
 #[cfg(test)]
 mod integration_tests;

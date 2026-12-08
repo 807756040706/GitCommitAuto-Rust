@@ -1720,3 +1720,127 @@ fn settings_clients_in_one_project_do_not_cancel_each_others_validation() {
     );
     assert!(host::secret_is_set("key-000"));
 }
+
+#[test]
+fn settings_reject_ninth_profile_before_network_or_storage_changes() {
+    let h = setup();
+    let profiles: Vec<_> = (0..8).map(|i| serde_json::json!({
+        "id":format!("profile-{i}"),"name":format!("API {i}"),
+        "endpoint":"https://example.com/v1","model":"test-model","secret":format!("key-{i:03}")
+    })).collect();
+    set_global("apiProfiles", &serde_json::to_string(&profiles).unwrap());
+    h.on_fetch(|_| panic!("a full profile list must reject before contacting the API"));
+    let mut p = GitCommitAuto::default();
+    let snapshot = settings_request(&mut p, &h, serde_json::json!({"action":"load"}));
+    let before = h.storage();
+    let reply = settings_request(
+        &mut p,
+        &h,
+        settings_save_request(snapshot["base"].as_str().unwrap()),
+    );
+    assert!(reply["error"].as_str().unwrap().contains("8"));
+    assert_eq!(h.storage(), before);
+    assert!(h.requests().is_empty());
+}
+
+#[test]
+fn settings_full_credential_pool_preserves_profiles_and_existing_keys() {
+    let h = setup();
+    for i in 0..17 {
+        let name = format!("key-{i:03}");
+        h.declare_secret(&name);
+        if i < 16 {
+            h.set_secret(&name, "existing-key");
+        }
+    }
+    h.on_fetch(|_| {
+        Ok(HttpResponse {
+            status: 200,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: br#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#.to_vec(),
+        })
+    });
+    let mut p = GitCommitAuto::default();
+    let snapshot = settings_request(&mut p, &h, serde_json::json!({"action":"load"}));
+    let before = h.storage();
+    settings_request(
+        &mut p,
+        &h,
+        settings_save_request(snapshot["base"].as_str().unwrap()),
+    );
+    let timer = h
+        .timers()
+        .keys()
+        .find(|s| s.starts_with("settings-save-"))
+        .unwrap()
+        .clone();
+    p.handle_events(&[Event::Timer(timer)], &h.invocation());
+    let reply = settings_request(
+        &mut p,
+        &h,
+        serde_json::json!({"action":"finishSave","requestId":42,"key":"candidate-test-key"}),
+    );
+    assert!(reply["error"].as_str().unwrap().contains("存储槽已满"));
+    assert_eq!(h.storage(), before);
+    assert!(!host::secret_is_set("key-016"));
+    for i in 0..16 {
+        assert!(host::secret_is_set(&format!("key-{i:03}")));
+    }
+}
+
+#[test]
+fn first_api_domain_permission_uses_native_action_without_saving_or_exposing_key() {
+    let h = setup();
+    h.on_fetch(|_| Err(Error::Denied("net:api.openai.com".into())));
+    let mut p = GitCommitAuto::default();
+    let snapshot = settings_request(&mut p, &h, serde_json::json!({"action":"load"}));
+    let before = h.storage();
+    let reply = settings_request(
+        &mut p,
+        &h,
+        settings_save_request(snapshot["base"].as_str().unwrap()),
+    );
+    assert!(reply["error"].as_str().unwrap().contains("始终允许"));
+    assert_eq!(h.storage(), before);
+    let notifications = h.notifications_with_actions();
+    let action = &notifications.last().unwrap().actions[0];
+    assert_eq!(action.command, "authorize-api");
+    assert_eq!(action.argument.as_deref(), Some("https://api.openai.com"));
+    assert!(!format!("{notifications:?}").contains("candidate-test-key"));
+}
+
+#[test]
+fn native_api_authorization_probe_has_no_credentials_and_does_not_validate_model() {
+    let h = setup();
+    h.on_fetch(|req| {
+        assert_eq!(req.method, "HEAD");
+        assert_eq!(req.url, "https://api.openai.com:8443/");
+        assert!(req.headers.is_empty());
+        assert!(req.body.is_none());
+        Ok(HttpResponse {
+            status: 405,
+            headers: vec![],
+            body: vec![],
+        })
+    });
+    let before = h.storage();
+    let mut p = GitCommitAuto::default();
+    p.run_command(
+        "authorize-api",
+        &h.invocation(),
+        Some("https://api.openai.com:8443/private-path"),
+    )
+    .unwrap();
+    assert_eq!(h.storage(), before);
+    assert!(h.notifications().last().unwrap().body.contains("重新校验"));
+    let n = h.requests().len();
+    assert!(
+        p.run_command(
+            "authorize-api",
+            &h.invocation(),
+            Some("https://api.openai.com?key=secret")
+        )
+        .is_err()
+    );
+    assert_eq!(h.requests().len(), n);
+}

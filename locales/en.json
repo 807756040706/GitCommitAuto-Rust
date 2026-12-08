@@ -79,7 +79,7 @@
   "设置会话已过期，请重新加载": "Settings session expired. Reload the dialog",
   "正在校验，请等待或取消": "Validation is in progress. Wait or cancel",
   "请填写有效的配置名称、API 地址和模型名称": "Enter a valid configuration name, API URL and model name",
-  "最多保存 128 个 API 配置": "At most 128 API configurations can be saved",
+  "最多保存 8 个 API 配置": "At most 8 API configurations can be saved",
   "请输入 API 密钥": "Enter an API key",
   "请先打开项目": "Open a project first",
   "配置不存在，请重新加载": "Configuration not found. Reload the dialog",
@@ -214,5 +214,9 @@
   "无法记录提交完成状态，预览将保留：": "Could not track commit completion. The preview will be kept: ",
   "连接测试已取消，配置未保存": "Connection test cancelled. Configuration was not saved",
   "API 地址过长": "API URL is too long",
-  "打开的设置会话过多，请关闭其他窗口": "Too many settings sessions; close other windows"
+  "打开的设置会话过多，请关闭其他窗口": "Too many settings sessions; close other windows",
+  "允许 API 连接": "Allow API connection",
+  "权限请求已完成。若已选择始终允许，请返回设置重新校验并保存。": "Permission request finished. If you chose Always allow, return to Settings and validate again.",
+  "请点击通知中的允许 API 连接，选择始终允许后重新校验；配置尚未保存。": "Click Allow API connection in the notification, choose Always allow, then validate again. The configuration has not been saved.",
+  "请从设置校验通知中允许 API 连接": "Allow the API connection from the settings validation notification"
 }

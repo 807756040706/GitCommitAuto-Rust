@@ -10,7 +10,28 @@ use std::{
 
 pub const VIEW: &str = "settings-dialog";
 pub const STORE: &str = "global-settings-v1";
-const SLOT_COUNT: usize = 256;
+
+/// HTML messages cannot open net:ask in the standard host. A notification action
+/// is a user-invoked command; its probe carries neither credentials nor project data.
+pub fn authorize_endpoint(endpoint: &str) -> Result<(), Error> {
+    crate::domain::validate_endpoint(endpoint)?;
+    let url = url::Url::parse(endpoint).map_err(|_| Error::Invalid("API 地址无效".into()))?;
+    let mut request =
+        openidea_plugin::HttpRequest::get(&format!("{}/", url.origin().ascii_serialization()));
+    request.method = "HEAD".into();
+    request.timeout_ms = Some(10_000);
+    let _task = host::begin_task(&crate::i18n::text("允许 API 连接"), true);
+    let stream = host::fetch_stream(&request)?;
+    drop(stream);
+    host::notify(
+        openidea_plugin::NotificationLevel::Info,
+        "Git Commit Auto",
+        &crate::i18n::text("权限请求已完成。若已选择始终允许，请返回设置重新校验并保存。"),
+    );
+    Ok(())
+}
+
+const SLOT_COUNT: usize = 16;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -310,8 +331,8 @@ impl Dialog {
                 if !profile.id.is_empty() && existing.is_none() {
                     return Err("配置不存在，请重新加载".into());
                 }
-                if existing.is_none() && profiles.len() >= 128 {
-                    return Err("最多保存 128 个 API 配置".into());
+                if existing.is_none() && profiles.len() >= preferences::MAX_PROFILES {
+                    return Err("最多保存 8 个 API 配置".into());
                 }
                 if profile.key.is_empty() && existing.is_none() {
                     return Err("请输入 API 密钥".into());
@@ -328,14 +349,37 @@ impl Dialog {
                     return Err("正在校验，请等待或取消".into());
                 }
                 let task = host::begin_task(&crate::i18n::text("Git Commit Auto：测试连接"), true);
-                let stream = Transport::start_with_key(
+                let stream = match Transport::start_with_key(
                     "api",
                     &config,
                     "Reply only OK.",
                     "Connection test. Reply OK.",
                     &ctx.project().ok_or("请先打开项目")?,
                     (!profile.key.is_empty()).then_some(profile.key.as_str()),
-                )?;
+                ) {
+                    Ok(stream) => stream,
+                    Err(Error::Denied(capability)) if capability.starts_with("net:") => {
+                        let message =
+                            "请点击通知中的允许 API 连接，选择始终允许后重新校验；配置尚未保存。";
+                        host::notify_with_actions(
+                            openidea_plugin::NotificationLevel::Info,
+                            "Git Commit Auto",
+                            &crate::i18n::text(message),
+                            &[openidea_plugin::NotificationAction::new(
+                                crate::i18n::text("允许 API 连接"),
+                                "authorize-api",
+                            )
+                            .argument(
+                                url::Url::parse(&config.endpoint)
+                                    .map_err(|_| Error::Invalid("API 地址无效".into()))?
+                                    .origin()
+                                    .ascii_serialization(),
+                            )],
+                        )?;
+                        return Err(message.into());
+                    }
+                    Err(error) => return Err(error),
+                };
                 self.sequence += 1;
                 let timer = format!("settings-save-{project}-{}", self.sequence);
                 host::schedule(&timer, 250)?;

@@ -1,6 +1,7 @@
 mod domain;
 mod preferences;
 mod providers;
+mod tag_store;
 mod ui;
 
 use domain::{Config, ProjectState, changes_hash, clean_message, hash, prompts, request_hash};
@@ -95,6 +96,7 @@ struct SettingsTest {
 pub struct GitCommitTool {
     running: HashMap<String, Running>,
     statuses: HashMap<String, String>,
+    observed_selection: HashMap<String, (String, bool)>,
     auto_attempts: HashMap<String, Instant>,
     panel_attempts: HashMap<String, Instant>,
     auto_pending: HashSet<String>,
@@ -113,13 +115,30 @@ fn project_key(ctx: &Invocation) -> Result<(host::Project, String), Error> {
 }
 
 fn load(key: &str) -> Result<ProjectState, Error> {
-    host::storage::get(key)?
+    let mut state = host::storage::get(key)?
         .map(|raw| ProjectState::decode(&raw))
-        .unwrap_or_else(|| Ok(ProjectState::fresh()))
+        .unwrap_or_else(|| Ok(ProjectState::fresh()))?;
+    let tags = tag_store::load(key)?;
+    state.tags = tags.tags;
+    state.selected = tags.selected;
+    Ok(state)
 }
 fn save(key: &str, state: &ProjectState) -> Result<(), Error> {
+    // Migration must finish before any legacy project record loses its private tags.
+    tag_store::load(key)?;
+    let mut state = state.clone();
+    state.revision = host::storage::get(key)?
+        .map(|raw| ProjectState::decode(&raw))
+        .transpose()?
+        .map_or(0, |previous| previous.revision)
+        .checked_add(1)
+        .ok_or("项目状态版本已满，未覆盖原数据")?;
+    state.observed_tag = Some((state.selected.clone(), merge_tag_enabled()));
+    state.version = 2;
+    state.tags.clear();
+    state.selected.clear();
     let json =
-        serde_json::to_string(state).map_err(|_| Error::Invalid("无法保存插件状态".into()))?;
+        serde_json::to_string(&state).map_err(|_| Error::Invalid("无法保存插件状态".into()))?;
     host::storage::set(key, &json)
 }
 
@@ -302,6 +321,8 @@ impl GitCommitTool {
             return Err("正在生成，请等待完成或先取消".into());
         }
         let mut state = load(&key)?;
+        self.observed_selection
+            .insert(key.clone(), (state.selected.clone(), merge_tag_enabled()));
         let draft = current_draft()?;
         current_backend(&mut state);
         let config = configuration(&state.backend, ctx)?;
@@ -397,6 +418,10 @@ impl GitCommitTool {
         if run.started.elapsed() > Duration::from_secs(180) {
             return Err("生成超时（180 秒），已停止输出".into());
         }
+        // Other projects may change the global selection while this request is streaming.
+        let tags = tag_store::load(key)?;
+        run.state.tags = tags.tags;
+        run.state.selected = tags.selected;
         match run.transport.poll()? {
             None => {
                 let preview = run.transport.preview().to_owned();
@@ -573,10 +598,8 @@ impl GitCommitTool {
                 state.selected.clear();
             }
             "clear" => {
-                if !host::confirm(
-                    "清空本项目标签",
-                    "清空本项目的全部迭代标签？其他项目不受影响。",
-                )? {
+                if !host::confirm("清空全局标签", "清空全部迭代标签？所有项目都会同步清空。")?
+                {
                     return Ok(());
                 }
                 state.tags.clear();
@@ -584,12 +607,35 @@ impl GitCommitTool {
             }
             _ => return Err(Error::NotFound(action.into())),
         }
-        save(&key, &state)?;
+        tag_store::write(&state.tags, &state.selected)?;
         self.sync_tag(&key, &mut state);
         Ok(())
     }
 
+    fn sync_global_selection(&mut self, key: &str) -> Result<(), Error> {
+        // Keep a pending selection change observable if this request later fails/cancels.
+        if self.running.contains_key(key) {
+            return Ok(());
+        }
+        let mut state = load(key)?;
+        let selection = (state.selected.clone(), merge_tag_enabled());
+        let previous = self
+            .observed_selection
+            .insert(key.to_owned(), selection.clone())
+            .or_else(|| state.observed_tag.clone());
+        let changed = previous.as_ref().is_some_and(|old| old != &selection);
+        let legacy_changed = previous.is_none()
+            && state.baseline_message
+                != domain::merge_tag(&state.body, if selection.1 { &selection.0 } else { "" });
+        if changed || legacy_changed {
+            self.sync_tag(key, &mut state);
+        }
+        Ok(())
+    }
+
     fn sync_tag(&mut self, key: &str, state: &mut ProjectState) {
+        self.observed_selection
+            .insert(key.into(), (state.selected.clone(), merge_tag_enabled()));
         if !state.body.is_empty() && !state.preview_only {
             match apply_saved(state) {
                 Ok(()) => match save(key, state) {
@@ -649,7 +695,13 @@ impl GitCommitTool {
             "apply" | "apply-body" => {
                 let (_, key) = project_key(ctx)?;
                 let mut state = load(&key)?;
+                if state.body.trim().is_empty() {
+                    return Err("还没有可填入的提交信息".into());
+                }
+                host::execute_command("vcs.openCommitMessage", None)?;
                 apply_saved_with_tag(&mut state, id == "apply" && merge_tag_enabled())?;
+                self.observed_selection
+                    .insert(key.clone(), (state.selected.clone(), merge_tag_enabled()));
                 save(&key, &state)?;
                 self.status(&key, "已填入提交信息");
                 Ok(())
@@ -674,6 +726,67 @@ impl Plugin for GitCommitTool {
         ctx: &Invocation,
         arg: Option<&str>,
     ) -> Result<Option<String>, Error> {
+        if id == "sync-global-tags" {
+            let (_, key) = project_key(ctx)?;
+            self.sync_global_selection(&key)?;
+            return Ok(None);
+        }
+        if id == "capture-commit" {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Capture {
+                root: String,
+                message: String,
+            }
+            let input: Capture = serde_json::from_str(
+                arg.filter(|s| s.len() <= domain::MAX_MESSAGE * 2)
+                    .ok_or("提交参数无效")?,
+            )
+            .map_err(|_| Error::Invalid("提交参数无效".into()))?;
+            let (project, key) = project_key(ctx)?;
+            if project.root()? != input.root || self.running.contains_key(&key) {
+                return Ok(None);
+            }
+            let Some(raw) = host::storage::get(&key)? else {
+                return Ok(None);
+            };
+            let state = ProjectState::decode(&raw)?;
+            if state.body.trim().is_empty() || input.message.trim().is_empty() {
+                return Ok(None);
+            }
+            return Ok(Some(
+                serde_json::json!({"root": input.root, "digest": hash(&raw)}).to_string(),
+            ));
+        }
+        if id == "finish-commit" {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Receipt {
+                root: String,
+                digest: String,
+            }
+            let receipt: Receipt =
+                serde_json::from_str(arg.filter(|s| s.len() <= 8192).ok_or("提交回执无效")?)
+                    .map_err(|_| Error::Invalid("提交回执无效".into()))?;
+            let key = format!("project-{}", hash(&receipt.root));
+            if self.running.contains_key(&key) {
+                return Ok(None);
+            }
+            let Some(raw) = host::storage::get(&key)? else {
+                return Ok(None);
+            };
+            if hash(&raw) != receipt.digest {
+                return Ok(None);
+            }
+            // The host calls this only for a successful Git operation. Compare the exact
+            // pre-commit record so an older completion can never clear newer output.
+            save(&key, &ProjectState::fresh())?;
+            self.auto_pending.remove(&key);
+            host::cancel_schedule(&format!("auto-{key}"));
+            self.statuses.remove(&key);
+            host::refresh_view(VIEW);
+            return Ok(Some("cleared".into()));
+        }
         if id == "test-connection" && arg.is_some() {
             #[derive(serde::Deserialize)]
             #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -934,7 +1047,7 @@ impl GitCommitTool {
             ui::Event::AddTag { value } => {
                 let mut state = load(&key)?;
                 state.add_tag(&value)?;
-                save(&key, &state)?;
+                tag_store::write(&state.tags, &state.selected)?;
                 self.sync_tag(&key, &mut state);
                 Ok(())
             }
@@ -948,7 +1061,7 @@ impl GitCommitTool {
                     if state.selected == value {
                         state.selected.clear();
                     }
-                    save(&key, &state)?;
+                    tag_store::write(&state.tags, &state.selected)?;
                     self.sync_tag(&key, &mut state);
                 }
                 Ok(())
@@ -969,6 +1082,7 @@ impl Views for GitCommitTool {
                 "打开 Git 项目后，在 Commit 面板勾选变更，再生成提交信息。",
             ));
         };
+        self.sync_global_selection(&key)?;
         self.send_snapshot(ctx, None, None)?;
         Ok(View::new(Body::Html(ui::document(&key))))
     }
@@ -1016,10 +1130,11 @@ impl Views for GitCommitTool {
                     _ => return Err("无效字段内容".into()),
                 }
                 current_backend(&mut state);
-                save(&key, &state)?;
                 if field == "tag" {
+                    tag_store::write(&state.tags, &state.selected)?;
                     self.sync_tag(&key, &mut state);
                 } else {
+                    save(&key, &state)?;
                     host::refresh_view(VIEW);
                 }
                 Ok(())

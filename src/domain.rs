@@ -21,6 +21,8 @@ pub struct Config {
 #[serde(default)]
 pub struct ProjectState {
     pub version: u32,
+    pub revision: u64,
+    pub observed_tag: Option<(String, bool)>,
     pub backend: String,
     pub tags: Vec<String>,
     pub selected: String,
@@ -34,7 +36,7 @@ pub struct ProjectState {
 impl ProjectState {
     pub fn fresh() -> Self {
         Self {
-            version: 1,
+            version: 2,
             backend: "api".into(),
             ..Self::default()
         }
@@ -43,12 +45,13 @@ impl ProjectState {
     pub fn decode(raw: &str) -> Result<Self, Error> {
         let state: Self = serde_json::from_str(raw)
             .map_err(|_| Error::Invalid("插件项目数据损坏，已保留原数据，请备份后修复".into()))?;
-        if state.version != 1 || !BACKENDS.contains(&state.backend.as_str()) {
+        if ![1, 2].contains(&state.version) || !BACKENDS.contains(&state.backend.as_str()) {
             return Err(Error::Invalid(
                 "无法识别插件项目数据版本，未覆盖原数据".into(),
             ));
         }
-        if state.tags.iter().any(|s| validate_tag(s).is_err())
+        if (state.version == 2 && (!state.tags.is_empty() || !state.selected.is_empty()))
+            || state.tags.iter().any(|s| validate_tag(s).is_err())
             || (!state.selected.is_empty() && !state.tags.contains(&state.selected))
         {
             return Err(Error::Invalid("保存的迭代标签无效，未覆盖原数据".into()));
@@ -288,7 +291,7 @@ mod tests {
     #[test]
     fn corrupt_or_newer_storage_is_not_reset() {
         assert!(ProjectState::decode("oops").is_err());
-        assert!(ProjectState::decode(r#"{"version":2,"backend":"codex"}"#).is_err());
+        assert!(ProjectState::decode(r#"{"version":3,"backend":"codex"}"#).is_err());
         assert!(
             ProjectState::decode(&serde_json::to_string(&ProjectState::fresh()).unwrap()).is_ok()
         );

@@ -320,6 +320,43 @@ index b330e06..033cc44 100644
              let Some(host) = loader.upgrade() else { return };
              host.flush_events();
              if std::time::Instant::now() >= tick_due {
+diff --git a/src/features/plugins/index.ts b/src/features/plugins/index.ts
+index 00d9b56..5ab87fc 100644
+--- a/src/features/plugins/index.ts
++++ b/src/features/plugins/index.ts
+@@ -1,3 +1,4 @@
++import { startGitCommitAutoCompletion } from "./gitCommitAutoCompletion";
+ import { pluginLanguageVisuals } from "./languageVisuals";
+ /**
+  * Plugins: Settings › Plugins (installed list, enable/disable, install from
+@@ -135,6 +136,7 @@ export function activate(): () => void {
+       },
+     ]),
+     startPluginBridge(),
++    startGitCommitAutoCompletion(),
+     startPluginNavigation(),
+     startOneDarkNotice(),
+     startIndexedMarkers(),
+diff --git a/src/features/plugins/runtimeUi.tsx b/src/features/plugins/runtimeUi.tsx
+index c1438e5..ce2f0e1 100644
+--- a/src/features/plugins/runtimeUi.tsx
++++ b/src/features/plugins/runtimeUi.tsx
+@@ -4,6 +4,7 @@
+  * workbench events it subscribed to (`events.subscribe`), reported in
+  * batches.
+  */
++import { syncGitCommitAutoTags } from "./gitCommitAutoCompletion";
+ import { readClipboardPlainText, readClipboardPng, writeClipboardText } from "@/platform/clipboard";
+ import { choosePath, chooseSavePath } from "@/platform/choosePath";
+ import {
+@@ -818,6 +819,7 @@ export function handleRuntimeEvent(e: PluginEvent): boolean {
+       return true;
+     case "viewChanged":
+       bumpView(e.pluginId, e.view);
++      syncGitCommitAutoTags(e.pluginId, e.view);
+       return true;
+     case "viewMessage":
+       deliverViewMessage(e.pluginId, e.view, e.message);
 diff --git a/src/features/plugins/secrets.tsx b/src/features/plugins/secrets.tsx
 index f6838a8..e73da83 100644
 --- a/src/features/plugins/secrets.tsx
@@ -685,10 +722,18 @@ index 164cb9c..5b21731 100644
            const stagedExternal = { ...s.stagedExternal };
            if (stagedExternal[id] === change) delete stagedExternal[id];
 diff --git a/src/features/vcs/__tests__/pluginCommit.test.ts b/src/features/vcs/__tests__/pluginCommit.test.ts
-index a669d6a..fc6a161 100644
+index a669d6a..ec4ed8e 100644
 --- a/src/features/vcs/__tests__/pluginCommit.test.ts
 +++ b/src/features/vcs/__tests__/pluginCommit.test.ts
-@@ -92,6 +92,18 @@ describe("the commit plugins see", () => {
+@@ -25,6 +25,7 @@ import type { CommitSelection, FileStatus } from "@/bindings";
+ import { useProject } from "@/platform/project";
+ import { deferred } from "@/test/deferred";
+ import { maybeCommitService, registerCommitCheckProvider } from "@/workbench/contributions";
++import { registerCommitCompletion } from "@/workbench/commitCompletion";
+ import { checkCommitChanges, commitChanges } from "../changeOps";
+ import { registerCommitCheck } from "../commitCheckRegistry";
+ import { draftRevision, installDraftRevision, provideCommit } from "../commitSelection";
+@@ -92,6 +93,18 @@ describe("the commit plugins see", () => {
      expect(draftRevision()).toBeGreaterThan(before);
    });
  
@@ -707,6 +752,160 @@ index a669d6a..fc6a161 100644
    it("leaves another repository's staged files out of the only repository committed", async () => {
      const staged: FileStatus = {
        path: "/w/b/new.yml",
+@@ -313,3 +326,38 @@ describe("contributed before-commit checks", () => {
+     expect(commit).not.toHaveBeenCalled();
+   });
+ });
++
++describe("completed plugin output", () => {
++  it("clears both owned output and the native message only after Git succeeds", async () => {
++    const finish = vi.fn(async () => true);
++    const prepare = vi.fn(async () => finish);
++    disposers.push(registerCommitCompletion(prepare));
++    expect(await commitChanges()).toEqual([{ repo: "/p", id: "commit1" }]);
++    expect(prepare).toHaveBeenCalledWith("/p", "feat: x");
++    expect(finish).toHaveBeenCalledOnce();
++    expect(useCommit.getState().message).toBe("");
++  });
++  it("retains output and message when Git fails", async () => {
++    const finish = vi.fn(async () => true);
++    disposers.push(registerCommitCompletion(async () => finish));
++    commit.mockRejectedValueOnce(new Error("commit failed"));
++    expect(await commitChanges()).toBeUndefined();
++    expect(finish).not.toHaveBeenCalled();
++    expect(useCommit.getState().message).toBe("feat: x");
++  });
++  it("does not erase a newer native message while output cleanup is pending", async () => {
++    disposers.push(
++      registerCommitCompletion(async () => async () => {
++        useCommit.setState({ message: "next manual draft" });
++        return true;
++      }),
++    );
++    await commitChanges();
++    expect(useCommit.getState().message).toBe("next manual draft");
++  });
++  it("does not clear native text if plugin ownership has changed", async () => {
++    disposers.push(registerCommitCompletion(async () => async () => false));
++    await commitChanges();
++    expect(useCommit.getState().message).toBe("feat: x");
++  });
++});
+diff --git a/src/features/vcs/actions.tsx b/src/features/vcs/actions.tsx
+index bc2e7fd..2626ba0 100644
+--- a/src/features/vcs/actions.tsx
++++ b/src/features/vcs/actions.tsx
+@@ -480,6 +480,15 @@ export function registerVcsActions(): () => void {
+       when: VCS,
+       run: commitFromContext,
+     },
++    {
++      id: "vcs.openCommitMessage",
++      title: "Open Commit Message",
++      category: "Git",
++      icon: "commit",
++      when: VCS,
++      // Integrations with a prepared draft must preserve inclusion in both UI modes.
++      run: openCommit,
++    },
+     {
+       id: "vcs.runCommitChecks",
+       title: "Run Commit Checks",
+diff --git a/src/features/vcs/changeOps.tsx b/src/features/vcs/changeOps.tsx
+index d704e3c..6d99f09 100644
+--- a/src/features/vcs/changeOps.tsx
++++ b/src/features/vcs/changeOps.tsx
+@@ -1,4 +1,5 @@
+ /** Local change operations: commit, rollback, add, stash. */
++import { prepareCommitCompletion } from "@/workbench/commitCompletion";
+ import { useEffect, useId, useState } from "react";
+ import type { CommitApplyKind, CommitSelection, FileStatus, Stash } from "@/bindings";
+ import { attachDocument } from "@/editor/api";
+@@ -70,7 +71,7 @@ interface AmendRecovery {
+   commit: string;
+   root: string;
+   projectIsOpen: () => boolean;
+-  finish: () => void;
++  finish: () => void | Promise<void>;
+   unsubscribe: () => void;
+ }
+ 
+@@ -83,7 +84,12 @@ function expireAmendRecovery() {
+   notifications().expire?.(AMEND_CONFLICT_NOTICE);
+ }
+ 
+-function offerAmendRecovery(commit: string, target: EarlierAmend, projectIsOpen: () => boolean, finish: () => void) {
++function offerAmendRecovery(
++  commit: string,
++  target: EarlierAmend,
++  projectIsOpen: () => boolean,
++  finish: () => void | Promise<void>,
++) {
+   expireAmendRecovery();
+   const { root } = target;
+   const unsubscribe = useVcs.subscribe((state) => {
+@@ -133,7 +139,7 @@ export async function keepPreparedAmend(commit: unknown): Promise<void> {
+     );
+     if (kept !== undefined) {
+       if (amendRecovery === recovery) expireAmendRecovery();
+-      recovery.finish();
++      await recovery.finish();
+     }
+   } finally {
+     useCommit.setState({ operation: null });
+@@ -245,6 +251,8 @@ async function prepareAndCommit(
+     const { repo, op } = apply[0]!;
+     const before = useVcs.getState().heads[repo]?.headCommit;
+     const useDraft = !amend && !plan.partial.length;
++    const completePluginOutput = useDraft ? await prepareCommitCompletion(messageDraft.root, message) : null;
++    if (!current()) return;
+     const finished = await controlOperation("continue", op, repo, {
+       message: useDraft ? message : "",
+       paths: new Set(plan.included.map((file) => stripSlash(file.path))),
+@@ -259,8 +267,10 @@ async function prepareAndCommit(
+     const { heads, operations } = useVcs.getState();
+     const head = heads[repo]?.headCommit;
+     if (!head || head === before || operations[repo]) return undefined;
+-    if (finished.draftMessage !== undefined)
+-      finishCommitDraft(messageDraft, plan.included, clearMessage, finished.draftMessage);
++    if (finished.draftMessage !== undefined) {
++      const clearedPluginOutput = finished.draftMessage.trim() === message.trim() && !!(await completePluginOutput?.());
++      finishCommitDraft(messageDraft, plan.included, clearMessage || clearedPluginOutput, finished.draftMessage);
++    }
+     return [{ repo, id: head, continuedApply: true }];
+   }
+   if (!message.trim() && !amend) {
+@@ -386,6 +396,8 @@ async function prepareAndCommit(
+   const gitRoots = selection.repositories.map((r) => r.root || null).filter((root) => vcsKindOf(root) === "git");
+   if (gitRoots.length && !(await ensureCommitIdentity(gitRoots, amend))) return undefined;
+   if (!current()) return;
++  const completePluginOutput = await prepareCommitCompletion(messageDraft.root, message);
++  if (!current()) return;
+   const testTargets: { repo: string; id: string; replaced: string | null }[] = [];
+   const committed = await runOp(
+     amend ? "Amend commit" : "Commit",
+@@ -430,8 +442,9 @@ async function prepareAndCommit(
+       onError: (_message, error) => {
+         const data = error instanceof IpcError ? error.data : null;
+         if (draft.amendTarget && data?.type === "amendConflict" && projectIsOpen()) {
+-          offerAmendRecovery(data.commit, draft.amendTarget, projectIsOpen, () => {
+-            if (current()) finishCommitDraft(messageDraft, plan.included, clearMessage);
++          offerAmendRecovery(data.commit, draft.amendTarget, projectIsOpen, async () => {
++            const clearedPluginOutput = await completePluginOutput();
++            if (current()) finishCommitDraft(messageDraft, plan.included, clearMessage || clearedPluginOutput);
+             else if (projectIsOpen() && useCommit.getState().amendTarget === draft.amendTarget) void setAmend(false);
+           });
+           return true;
+@@ -464,7 +477,8 @@ async function prepareAndCommit(
+   );
+   if (testSelection?.enabled && testTargets.length && projectIsOpen()) startPostCommitTests(testTargets, testSelection);
+   if (committed !== undefined) {
+-    finishCommitDraft(messageDraft, plan.included, clearMessage);
++    const clearedPluginOutput = committed.length > 0 && (await completePluginOutput());
++    finishCommitDraft(messageDraft, plan.included, clearMessage || clearedPluginOutput);
+     void closeCommittedDiffs(plan.included.map((file) => file.path));
+   }
+   // A Git commit moves HEAD, which reloads the Log; another system's working copy has no HEAD to watch.
 diff --git a/src/features/vcs/commitSelection.ts b/src/features/vcs/commitSelection.ts
 index 6b4a850..d27b279 100644
 --- a/src/features/vcs/commitSelection.ts
@@ -725,10 +924,18 @@ index 6b4a850..d27b279 100644
  
  /** What Commit would commit now, one patch per repository: the staged or chosen blocks only. */
 diff --git a/src/platform/locales/text/en.json b/src/platform/locales/text/en.json
-index f1f12c5..ecdcc65 100644
+index f1f12c5..fb443d6 100644
 --- a/src/platform/locales/text/en.json
 +++ b/src/platform/locales/text/en.json
-@@ -5926,5 +5926,54 @@
+@@ -260,6 +260,7 @@
+   "Fixup (Replace)": "Fixup (Replace)",
+   "Fixup (Edit)": "Fixup (Edit)",
+   "The ref will point to the commit at this position in the plan.": "The ref will point to the commit at this position in the plan.",
++  "Open Commit Message": "Open Commit Message",
+   "Edit Commit Message": "Edit Commit Message",
+   "Save Commit Message": "Save Commit Message",
+   "Start Rebasing": "Start Rebasing",
+@@ -5926,5 +5927,54 @@
    "Subversion commands run by the IDE appear here.": "Subversion commands run by the IDE appear here.",
    "Version control commands run by the IDE appear here.": "Version control commands run by the IDE appear here.",
    "A newer format cannot be changed back, and older Subversion clients cannot read the working copy.": "A newer format cannot be changed back, and older Subversion clients cannot read the working copy.",
@@ -785,10 +992,18 @@ index f1f12c5..ecdcc65 100644
 +  "Settings changed during validation. Apply again.": "Settings changed during validation. Apply again."
  }
 diff --git a/src/platform/locales/text/zh.json b/src/platform/locales/text/zh.json
-index c3c36f7..d9e1d68 100644
+index c3c36f7..4f52843 100644
 --- a/src/platform/locales/text/zh.json
 +++ b/src/platform/locales/text/zh.json
-@@ -12816,5 +12816,54 @@
+@@ -265,6 +265,7 @@
+   "Revert has conflicts": "还原遇到冲突",
+   "Git operation changed before it could be aborted": "中止前，正在进行的 Git 操作已发生变化",
+   "The ref will point to the commit at this position in the plan.": "该引用将指向计划中执行到此位置时的提交。",
++  "Open Commit Message": "打开提交消息框",
+   "Edit Commit Message": "编辑提交消息",
+   "Save Commit Message": "保存提交消息",
+   "The Git editor request is no longer active.": "Git 编辑器请求已结束。",
+@@ -12816,5 +12817,54 @@
    "Subversion commands run by the IDE appear here.": "IDE 运行的 Subversion 命令会显示在这里。",
    "Version control commands run by the IDE appear here.": "IDE 运行的版本控制命令会显示在这里。",
    "A newer format cannot be changed back, and older Subversion clients cannot read the working copy.": "较新的格式无法改回，旧版 Subversion 客户端将无法读取该工作副本。",

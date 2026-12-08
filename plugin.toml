@@ -1,7 +1,7 @@
 id = "zhanghl.git-commit-tool"
 name = "Git Commit Auto"
-version = "0.2.4"
-description = "自定义 API 提交信息生成，项目独立迭代标签，草稿保护。"
+version = "0.2.5"
+description = "自定义 API 提交信息生成，全局共享迭代标签，草稿保护。"
 authors = ["zhanghl"]
 license = "MIT"
 icon = "assets/icons/commit-tool-vector.svg"
@@ -11,7 +11,7 @@ wasm = "dist/plugin.wasm"
 activation = ["on-command:*", "on-view:commit-tool", "on-event:settings-changed", "on-event:action-performed"]
 
 [capabilities]
-required = ["project.read", "vcs.read", "vcs.write", "storage", "events", "clipboard"]
+required = ["project.read", "vcs.read", "vcs.write", "storage", "events", "clipboard", "ide.commands"]
 optional = ["secrets", "net:ask", "events.input"]
 
 [contributes.settings]

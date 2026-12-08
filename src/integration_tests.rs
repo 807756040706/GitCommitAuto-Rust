@@ -90,6 +90,7 @@ fn row_delete_targets_clicked_tag_even_after_selection_changes() {
     let mut state = load(&key).unwrap();
     state.tags = vec!["A".into(), "B".into()];
     state.selected = "B".into();
+    tag_store::write(&state.tags, &state.selected).unwrap();
     save(&key, &state).unwrap();
     h.answer_next_prompt(Some(&[]));
     let reply = frame(
@@ -126,6 +127,7 @@ fn panel_body_submit_omits_tag_and_keeps_draft_protection() {
     p.tick(&key).unwrap();
     let mut state = load(&key).unwrap();
     state.add_tag("界面验收").unwrap();
+    tag_store::write(&state.tags, &state.selected).unwrap();
     save(&key, &state).unwrap();
     for (action, expected) in [
         ("apply-body", "feat: update"),
@@ -237,6 +239,7 @@ fn frame_never_interpolates_generated_text_as_markup() {
     let mut state = load(&key).unwrap();
     state.body = "</script><script>attack()</script>".into();
     state.add_tag("<img src=x onerror=attack()>").unwrap();
+    tag_store::write(&state.tags, &state.selected).unwrap();
     save(&key, &state).unwrap();
     let mut p = GitCommitTool::default();
     let view = p.render(VIEW, None, &ctx).unwrap();
@@ -290,9 +293,11 @@ fn setup() -> MockHost {
         "storage",
         "events",
         "clipboard",
+        "ide.commands",
         "secrets",
         "net:api.openai.com",
     ]);
+    h.on_command("vcs.openCommitMessage", |_| Ok(None));
     h.set_project_root(Some("/project"));
     h.set_commit_draft(Some(CommitDraft {
         revision: 1,
@@ -312,6 +317,7 @@ fn setup() -> MockHost {
     h.set_setting("openaiEndpoint", r#""https://api.openai.com/v1""#);
     h.set_setting("openaiModel", r#""gpt-4o-mini""#);
     s.add_tag("本次迭代").unwrap();
+    tag_store::write(&s.tags, &s.selected).unwrap();
     save(&key, &s).unwrap();
     h.set_secret("api-openai", "test-key");
     h.on_fetch(|req|{
@@ -400,14 +406,22 @@ fn api_error_never_destroys_draft_or_echoes_server_secrets() {
 }
 
 #[test]
-fn projects_have_independent_tags_and_results() {
+fn projects_share_tags_and_selection_but_keep_independent_results() {
     let h = setup();
     let (_, a) = project_key(&h.invocation()).unwrap();
     h.set_project_root(Some("/other"));
     let (_, b) = project_key(&h.invocation()).unwrap();
     assert_ne!(a, b);
-    assert!(load(&b).unwrap().tags.is_empty());
-    assert_eq!(load(&a).unwrap().selected, "本次迭代");
+    assert_eq!(load(&b).unwrap().tags, ["本次迭代"]);
+    assert_eq!(load(&b).unwrap().selected, "本次迭代");
+    let mut state = load(&a).unwrap();
+    state.body = "docs: project A".into();
+    save(&a, &state).unwrap();
+    assert!(load(&b).unwrap().body.is_empty());
+    tag_store::write(&["全局迭代".into()], "全局迭代").unwrap();
+    assert_eq!(load(&b).unwrap().selected, "全局迭代");
+    assert_eq!(load(&a).unwrap().body, "docs: project A");
+    assert_eq!(load(&a).unwrap().selected, "全局迭代");
 }
 
 #[test]
@@ -432,6 +446,7 @@ fn switching_tag_replaces_existing_prefix_without_regenerating() {
     p.tick(&key).unwrap();
     let mut state = load(&key).unwrap();
     state.add_tag("第二轮").unwrap();
+    tag_store::write(&state.tags, &state.selected).unwrap();
     save(&key, &state).unwrap();
     p.sync_tag(&key, &mut state);
     assert_eq!(h.commit_draft().unwrap().message, "[第二轮] feat: update");
@@ -1206,4 +1221,266 @@ fn migrated_invalid_selection_is_not_silently_replaced_by_another_service() {
     h.set_setting("selectedApiProfile", r#""missing""#);
     h.set_secret("api-profile-saved", "synthetic");
     assert!(configuration("api", &h.invocation()).is_err());
+}
+
+#[test]
+fn global_tags_migrate_all_projects_once_and_preserve_project_records() {
+    let h = MockHost::install().with_capabilities(&["storage"]);
+    let old = |tags: &[&str], selected: &str| {
+        serde_json::json!({
+            "version":1,"backend":"api","tags":tags,"selected":selected,"body":"feat: old"
+        })
+        .to_string()
+    };
+    let a = old(&["共享", "甲"], "甲");
+    let b = old(&["乙", "共享"], "乙");
+    host::storage::set("project-a", &a).unwrap();
+    host::storage::set("project-b", &b).unwrap();
+    let tags = tag_store::load("project-b").unwrap();
+    assert_eq!(tags.tags, ["乙", "共享", "甲"]);
+    assert_eq!(tags.selected, "乙");
+    assert_eq!(h.storage()["project-a"], a);
+    assert_eq!(h.storage()["project-b"], b);
+    tag_store::write(&[], "").unwrap();
+    assert!(tag_store::load("project-a").unwrap().tags.is_empty());
+}
+
+#[test]
+fn malformed_global_or_legacy_tags_are_never_replaced_by_empty_defaults() {
+    let h = MockHost::install().with_capabilities(&["storage"]);
+    host::storage::set("project-bad", "broken").unwrap();
+    assert!(tag_store::load("project-bad").is_err());
+    assert!(!h.storage().contains_key(tag_store::KEY));
+    for raw in [
+        "broken",
+        r#"{"version":1,"tags":["A"],"selected":"missing"}"#,
+        r#"{"version":2,"tags":[],"selected":""}"#,
+    ] {
+        host::storage::set(tag_store::KEY, raw).unwrap();
+        assert!(tag_store::load("project-bad").is_err());
+        assert_eq!(h.storage()[tag_store::KEY], raw);
+    }
+}
+
+#[test]
+fn submit_opens_commit_without_regenerating_or_changing_inclusion() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let h = setup();
+    let opens = Arc::new(AtomicUsize::new(0));
+    let counter = opens.clone();
+    h.on_command("vcs.openCommitMessage", move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(None)
+    });
+    let mut p = GitCommitTool::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.generate(&h.invocation(), false).unwrap();
+    p.tick(&key).unwrap();
+    let before = h.commit_draft().unwrap();
+    h.on_fetch(|_| panic!("submit must not regenerate"));
+    p.action("apply-body", &h.invocation()).unwrap();
+    assert_eq!(opens.load(Ordering::SeqCst), 1);
+    assert_eq!(h.commit_draft().unwrap().message, "feat: update");
+    assert_eq!(
+        changes_hash(&h.commit_draft().unwrap()),
+        changes_hash(&before)
+    );
+    h.edit_commit_message("manual draft");
+    assert!(p.action("apply", &h.invocation()).is_err());
+    assert_eq!(h.commit_draft().unwrap().message, "manual draft");
+}
+
+#[test]
+fn global_tag_refresh_updates_owned_commit_and_preview_without_touching_manual_text() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.generate(&h.invocation(), false).unwrap();
+    p.tick(&key).unwrap();
+    p.render(VIEW, None, &h.invocation()).unwrap();
+    tag_store::write(&["新迭代".into(), "手工期间".into()], "新迭代").unwrap();
+    p.render(VIEW, None, &h.invocation()).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "[新迭代] feat: update");
+    assert_eq!(load(&key).unwrap().message(), "[新迭代] feat: update");
+    h.edit_commit_message("manual draft");
+    tag_store::write(&["新迭代".into(), "手工期间".into()], "手工期间").unwrap();
+    p.render(VIEW, None, &h.invocation()).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "manual draft");
+    assert_eq!(load(&key).unwrap().message(), "[手工期间] feat: update");
+}
+
+fn capture_success(p: &mut GitCommitTool, h: &MockHost) -> String {
+    p.run_command(
+        "capture-commit",
+        &h.invocation(),
+        Some(
+            &serde_json::json!({
+                "root":"/project", "message":h.commit_draft().unwrap().message
+            })
+            .to_string(),
+        ),
+    )
+    .unwrap()
+    .unwrap()
+}
+
+#[test]
+fn actual_commit_completion_clears_only_captured_project_output_and_keeps_global_tags() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.generate(&h.invocation(), false).unwrap();
+    p.tick(&key).unwrap();
+    let ticket = capture_success(&mut p, &h);
+    assert!(!load(&key).unwrap().body.is_empty()); // capture/failure alone never clears
+    h.set_project_root(Some("/other"));
+    let (_, other) = project_key(&h.invocation()).unwrap();
+    let mut other_state = ProjectState::fresh();
+    other_state.body = "other draft".into();
+    save(&other, &other_state).unwrap();
+    assert_eq!(
+        p.run_command("finish-commit", &h.invocation(), Some(&ticket))
+            .unwrap()
+            .as_deref(),
+        Some("cleared")
+    );
+    let state = load(&key).unwrap();
+    assert!(
+        state.body.is_empty()
+            && state.baseline_message.is_empty()
+            && state.request_hash.is_empty()
+            && state.changes_hash.is_empty()
+    );
+    assert_eq!(state.selected, "本次迭代");
+    assert_eq!(load(&other).unwrap().body, "other draft");
+    assert!(
+        p.run_command("finish-commit", &h.invocation(), Some(&ticket))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn stale_commit_completion_preserves_new_generation_even_if_text_is_identical() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.generate(&h.invocation(), false).unwrap();
+    p.tick(&key).unwrap();
+    let ticket = capture_success(&mut p, &h);
+    p.generate(&h.invocation(), true).unwrap();
+    assert!(
+        p.run_command("finish-commit", &h.invocation(), Some(&ticket))
+            .unwrap()
+            .is_none()
+    );
+    p.tick(&key).unwrap();
+    assert!(
+        p.run_command("finish-commit", &h.invocation(), Some(&ticket))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(load(&key).unwrap().body, "feat: update");
+}
+
+#[test]
+fn direct_commit_after_upgrade_migrates_tags_before_clearing_the_legacy_record() {
+    let h = MockHost::install().with_capabilities(&["storage", "project.read"]);
+    h.set_project_root(Some("/project"));
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    let old = serde_json::json!({"version":1,"backend":"api","tags":["旧标签"],"selected":"旧标签","body":"feat: old"}).to_string();
+    host::storage::set(&key, &old).unwrap();
+    let mut p = GitCommitTool::default();
+    let ticket = p
+        .run_command(
+            "capture-commit",
+            &h.invocation(),
+            Some(r#"{"root":"/project","message":"[旧标签] feat: old"}"#),
+        )
+        .unwrap()
+        .unwrap();
+    p.run_command("finish-commit", &h.invocation(), Some(&ticket))
+        .unwrap();
+    assert_eq!(tag_store::load(&key).unwrap().selected, "旧标签");
+    assert!(load(&key).unwrap().body.is_empty());
+    host::storage::delete(tag_store::KEY).unwrap();
+    host::storage::set(&key, &old).unwrap();
+    host::storage::set("project-corrupt", "invalid").unwrap();
+    assert!(save(&key, &ProjectState::fresh()).is_err());
+    assert_eq!(h.storage()[&key], old);
+}
+
+#[test]
+fn global_tag_sync_does_not_require_opening_plugin_panel() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.generate(&h.invocation(), false).unwrap();
+    p.tick(&key).unwrap();
+    tag_store::write(&["跨项目".into()], "跨项目").unwrap();
+    p.run_command("sync-global-tags", &h.invocation(), None)
+        .unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "[跨项目] feat: update");
+    p.run_command("sync-global-tags", &h.invocation(), None)
+        .unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "[跨项目] feat: update");
+}
+
+#[test]
+fn reviewed_commit_message_still_clears_the_pre_commit_output() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.generate(&h.invocation(), false).unwrap();
+    p.tick(&key).unwrap();
+    h.edit_commit_message("feat: reviewed wording");
+    let ticket = capture_success(&mut p, &h);
+    p.run_command("finish-commit", &h.invocation(), Some(&ticket))
+        .unwrap();
+    assert!(load(&key).unwrap().body.is_empty());
+}
+
+#[test]
+fn first_global_tag_after_restart_updates_a_previously_untagged_draft() {
+    let h = setup();
+    tag_store::write(&[], "").unwrap();
+    let mut p = GitCommitTool::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.generate(&h.invocation(), false).unwrap();
+    p.tick(&key).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "feat: update");
+    let mut restarted = GitCommitTool::default();
+    tag_store::write(&["首次标签".into()], "首次标签").unwrap();
+    restarted
+        .run_command("sync-global-tags", &h.invocation(), None)
+        .unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "[首次标签] feat: update");
+    restarted.action("apply-body", &h.invocation()).unwrap();
+    let mut restarted_again = GitCommitTool::default();
+    restarted_again
+        .run_command("sync-global-tags", &h.invocation(), None)
+        .unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "feat: update");
+}
+
+#[test]
+fn tag_change_during_cancelled_regeneration_is_retried_after_cleanup() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.generate(&h.invocation(), false).unwrap();
+    p.tick(&key).unwrap();
+    p.generate(&h.invocation(), true).unwrap();
+    assert!(p.running.contains_key(&key));
+    tag_store::write(&["最新".into()], "最新").unwrap();
+    p.run_command("sync-global-tags", &h.invocation(), None)
+        .unwrap();
+    p.cancel(&key);
+    p.tick(&key).unwrap();
+    p.run_command("sync-global-tags", &h.invocation(), None)
+        .unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "[最新] feat: update");
 }

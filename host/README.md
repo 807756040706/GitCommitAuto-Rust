@@ -1,6 +1,6 @@
 # OpenIDEA 配套设置页面
 
-Git Commit Auto 0.2.4 需要本目录提供的 OpenIDEA 宿主扩展。插件仍使用官方 Rust SDK/API 1.21；系统设置页面由宿主原生 React 控件绘制，未增加独立 HTML 设置窗口。反馈区已整块移除。
+Git Commit Auto 0.2.5 需要本目录提供的 OpenIDEA 宿主扩展。插件仍使用官方 Rust SDK/API 1.21；系统设置页面由宿主原生 React 控件绘制，未增加独立 HTML 设置窗口。反馈区已整块移除。
 
 ## 来源与范围
 
@@ -29,7 +29,7 @@ codesign --force --deep --sign - --options runtime --entitlements src-tauri/Enti
 codesign --verify --deep --strict target/release/bundle/macos/OpenIDEA.app
 ```
 
-输出 `target/release/bundle/macos/OpenIDEA.app`。这是本地构建，使用 ad-hoc 签名，不是 OpenIDEA 官方签名或公证发行版。替换已安装应用前先退出 OpenIDEA 并备份原应用；不要退出 Codex 或修改其登录信息。重新打开同一项目，然后通过系统 Plugins 的安装包入口安装 `GitCommitTool-Rust/dist/zhanghl.git-commit-tool-0.2.4.oiplugin`。
+输出 `target/release/bundle/macos/OpenIDEA.app`。这是本地构建，使用 ad-hoc 签名，不是 OpenIDEA 官方签名或公证发行版。替换已安装应用前先退出 OpenIDEA 并备份原应用；不要退出 Codex 或修改其登录信息。重新打开同一项目，然后通过系统 Plugins 的安装包入口安装 `GitCommitTool-Rust/dist/zhanghl.git-commit-tool-0.2.5.oiplugin`。
 
 只安装 `.oiplugin` 无法改变官方宿主的系统设置布局。后续升级官方 OpenIDEA 会替换本地宿主扩展，需要在对应上游版本重新适配、验证和构建；这里不修改或禁用宿主的更新设置。
 

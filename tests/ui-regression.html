@@ -11,7 +11,7 @@ function bridge(initialError) {
   let receive;
   window.testHost = {
     delay: 5, drop: false, calls: [], epoch: 'instance-1', serial: 0, applied: '',
-    state: {branch:'feature/ui',backend:'codex',tags:['验收'],selected:'验收',body:'docs: initial',preview:'[验收] docs: initial',busy:false,status:'ready'},
+    state: {branch:'feature/ui',mergeTag:true,tags:['验收'],selected:'验收',body:'docs: initial',preview:'[验收] docs: initial',busy:false,status:'ready'},
     emit(extra={}) { receive(JSON.stringify({project:'test-project',epoch:this.epoch,serial:++this.serial,state:this.state,...extra})); },
     input(value) { const el=document.getElementById('body');el.value=value;el.dispatchEvent(new Event('input',{bubbles:true})); }
   };
@@ -44,6 +44,10 @@ function bridge(initialError) {
     const w=iframe.contentWindow;await wait(()=>w.document.getElementById('status').textContent===(initialError?'first ready failed':'ready'));return w;
   }
   let w=await boot(), h=w.testHost, d=w.document;
+  check(!d.getElementById('backend'),'panel still has a backend switch');
+  check(d.querySelectorAll('#tags input').length===1 && !d.getElementById('tags').textContent.includes('不添加标签'),'panel still has a no-tag option');
+  h.state.mergeTag=false;h.emit();h.input('docs: no tag');check(d.getElementById('preview').value==='docs: no tag','global merge switch ignored');
+  h.state.mergeTag=true;h.emit();
   h.input('docs: click once');d.querySelector('[data-action=apply]').click();
   await wait(()=>h.applied==='docs: click once');
   const passed=['save before one-click apply'];

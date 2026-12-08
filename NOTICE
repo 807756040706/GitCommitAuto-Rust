@@ -9,4 +9,4 @@ Copyright 2026 OpenIDEA contributors. Licensed under Apache License 2.0.
 The SDK license is included as OPENIDEA-SDK-LICENSE in distribution packages.
 Source files and verified upstream Git blob hashes are in vendor/openidea-plugin.
 
-The optional companion host is based on OpenIDEA v0.1.58 (Apache-2.0); its pinned source patch and license are in host/. The donation QR image is reused with the project author's authorization from the original GitCommitTool plugin.
+The optional companion host is based on OpenIDEA v0.1.58 (Apache-2.0); its pinned source patch and license are in host/.

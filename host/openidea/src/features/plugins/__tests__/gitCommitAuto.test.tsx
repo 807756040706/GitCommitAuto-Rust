@@ -11,6 +11,7 @@ import {
   stagedValue,
   useSettingsDialog,
 } from "@/features/settings/model/staging";
+import { SettingsWindow } from "@/features/settings/window/SettingsWindow";
 import { useProject } from "@/platform/project";
 import { createMemoryPluginsBackend, setPluginsBackend } from "../backend";
 import { projectSettings } from "../settings";
@@ -218,3 +219,30 @@ it.each(["test-connection", "cancel-connection-test"])(
     expect(screen.getByRole("status")).toHaveTextContent("当前项目状态");
   },
 );
+
+it("keeps settings global with no scope switch, reset or donation even after editing", async () => {
+  useProject.setState({ project: { root: "/synthetic", name: "synthetic" } as never });
+  closeSettings();
+  openSettings(pageId);
+  useSettingsDialog.setState({ scopes: { [pageId]: "project" } });
+  render(<SettingsWindow />);
+  expect(screen.queryByRole("radio", { name: "This project" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("radio", { name: "Global" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/打赏/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: "面板自动生成" }));
+  expect(screen.queryByRole("button", { name: "重置" })).not.toBeInTheDocument();
+  const state = useSettingsDialog.getState();
+  expect(stagedValue(state, "global", "plugins")).toMatchObject({ [id]: { panelAutoGenerate: true } });
+  expect(stagedValue(state, "project", "plugins")).not.toMatchObject({ [id]: { panelAutoGenerate: true } });
+  await waitFor(() => expect(run).toHaveBeenCalledWith(id, "settings-state", null, null, [], "global"));
+});
+
+it("allows the global tag policy to change when automatic filling is disabled", () => {
+  render(<Harness />);
+  const option = screen.getByRole("radio", { name: "不拼接标签" });
+  expect(option).toBeEnabled();
+  fireEvent.click(option);
+  expect(stagedValue(useSettingsDialog.getState(), "global", "plugins")).toMatchObject({
+    [id]: { commitListenerMergeTag: false },
+  });
+});

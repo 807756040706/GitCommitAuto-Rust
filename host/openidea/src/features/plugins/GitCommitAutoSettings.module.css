@@ -7,11 +7,6 @@
   color: var(--fg);
   font-size: var(--fs-ui);
 }
-.sponsor {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: calc(var(--space-3) * 2);
-}
 .section {
   min-width: 0;
   padding-bottom: var(--space-4);
@@ -113,23 +108,6 @@
 .page :focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
-}
-.donation {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-dialog);
-  background: var(--bg-dialog);
-  color: var(--fg);
-  padding: var(--space-4);
-}
-.donation::backdrop {
-  background: var(--bg-backdrop);
-}
-.donation img {
-  width: 280px;
-  max-width: 70vw;
-  height: auto;
-  display: block;
-  margin: 0 auto var(--space-3);
 }
 @media (max-width: 700px) {
   .config {

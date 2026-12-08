@@ -40,7 +40,7 @@
         }
       ],
       "default": "codex",
-      "description": "选择要编辑的配置；生成时使用右侧面板选择的方式。"
+      "description": "所有项目生成提交信息时使用此配置。"
     },
     "codexModel": {
       "type": "string",

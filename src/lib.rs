@@ -16,11 +16,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 const VIEW: &str = "commit-tool";
-const NO_TAG: &str = domain::NO_TAG;
 
 struct Running {
     fill: bool,
-    merge_tag: bool,
     transport: Transport,
     draft: CommitDraft,
     config: Config,
@@ -76,10 +74,15 @@ fn named_api() -> bool {
         || host::setting_string("selectedApiProfile").is_some_and(|id| !id.is_empty())
 }
 fn current_backend(state: &mut ProjectState) {
+    state.backend = host::setting_string("configuration").unwrap_or_else(|| "codex".into());
     if named_api() && state.backend != "codex" {
         state.backend = "api".into();
     }
 }
+fn merge_tag_enabled() -> bool {
+    host::setting_bool("commitListenerMergeTag").unwrap_or(true)
+}
+
 fn auto_generate(ctx: &Invocation) -> bool {
     ctx.project().is_some() && host::setting_bool("autoGenerate").unwrap_or(false)
 }
@@ -168,7 +171,7 @@ fn current_draft() -> Result<CommitDraft, Error> {
 
 /// Only the original draft (or the message this plugin last wrote) may be replaced.
 fn apply_saved(state: &mut ProjectState) -> Result<(), Error> {
-    apply_saved_with_tag(state, true)
+    apply_saved_with_tag(state, merge_tag_enabled())
 }
 
 fn apply_saved_with_tag(state: &mut ProjectState, merge_tag: bool) -> Result<(), Error> {
@@ -184,7 +187,7 @@ fn apply_saved_with_tag(state: &mut ProjectState, merge_tag: bool) -> Result<(),
     let message = if merge_tag {
         state.message()
     } else {
-        state.body.trim().to_owned()
+        domain::merge_tag(&state.body, "")
     };
     if message.is_empty() {
         return Err("还没有可填入的提交信息".into());
@@ -202,16 +205,10 @@ impl GitCommitTool {
     }
 
     fn generate(&mut self, ctx: &Invocation, force: bool) -> Result<(), Error> {
-        self.generate_mode(ctx, force, true, true)
+        self.generate_mode(ctx, force, true)
     }
 
-    fn generate_mode(
-        &mut self,
-        ctx: &Invocation,
-        force: bool,
-        fill: bool,
-        merge_tag: bool,
-    ) -> Result<(), Error> {
+    fn generate_mode(&mut self, ctx: &Invocation, force: bool, fill: bool) -> Result<(), Error> {
         let (project, key) = project_key(ctx)?;
         if self.running.contains_key(&key) {
             return Err("正在生成，请等待完成或先取消".into());
@@ -225,7 +222,7 @@ impl GitCommitTool {
         if !force && request == state.request_hash && !state.body.is_empty() {
             // Reuse a result only when it still owns the current message.
             if fill {
-                apply_saved_with_tag(&mut state, merge_tag)?;
+                apply_saved(&mut state)?;
             }
             save(&key, &state)?;
             self.status(
@@ -241,7 +238,6 @@ impl GitCommitTool {
             key.clone(),
             Running {
                 fill,
-                merge_tag,
                 transport,
                 draft,
                 config,
@@ -301,7 +297,14 @@ impl GitCommitTool {
                 save(key, &run.state)?;
                 if !run.fill {
                     if run.config.auto_copy {
-                        host::copy_to_clipboard(&run.state.body)?;
+                        host::copy_to_clipboard(&domain::merge_tag(
+                            &run.state.body,
+                            if merge_tag_enabled() {
+                                &run.state.selected
+                            } else {
+                                ""
+                            },
+                        ))?;
                     }
                     self.status(key, "生成完成");
                     return Ok(());
@@ -322,7 +325,7 @@ impl GitCommitTool {
                     );
                     return Ok(());
                 }
-                apply_saved_with_tag(&mut run.state, run.merge_tag)?;
+                apply_saved(&mut run.state)?;
                 save(key, &run.state)?;
                 run.task.report(1, Some(1), Some("已填入提交信息"));
                 if run.config.auto_copy {
@@ -442,7 +445,14 @@ impl GitCommitTool {
                 let text = if id == "copy-body" {
                     domain::strip_tags(&state.body).to_owned()
                 } else {
-                    state.message()
+                    domain::merge_tag(
+                        &state.body,
+                        if merge_tag_enabled() {
+                            &state.selected
+                        } else {
+                            ""
+                        },
+                    )
                 };
                 if text.is_empty() {
                     return Err("还没有可复制的提交信息".into());
@@ -564,19 +574,14 @@ impl Plugin for GitCommitTool {
                                 .is_ok_and(|d| d.message.trim().is_empty() && !d.changes.is_empty())
                         {
                             self.auto_attempts.insert(key.clone(), Instant::now());
-                            if let Err(e) = self.generate_mode(
-                                ctx,
-                                false,
-                                true,
-                                host::setting_bool("commitListenerMergeTag").unwrap_or(true),
-                            ) {
+                            if let Err(e) = self.generate_mode(ctx, false, true) {
                                 self.status(&key, e.to_string());
                             }
                         }
                     }
                 }
                 Event::Other { kind, .. } if kind == "settings-changed" => {
-                    // Input events remain gated per project; another project may have its own override.
+                    // Apply the global automation switches to future input events.
                     let _ = host::subscribe(EventKind::ActionPerformed);
                     host::refresh_view(VIEW);
                 }
@@ -617,7 +622,8 @@ impl GitCommitTool {
             "state": {
                 "branch": branch, "backend": state.backend, "namedApi": named_api(),
                 "tags": state.tags, "selected": state.selected,
-                "body": body, "preview": domain::merge_tag(body, &state.selected),
+                "body": body, "mergeTag": merge_tag_enabled(),
+                "preview": domain::merge_tag(body, if merge_tag_enabled() { &state.selected } else { "" }),
                 "busy": run.is_some(),
                 "status": self.statuses.get(&key).map(String::as_str)
                     .unwrap_or_default()
@@ -645,7 +651,7 @@ impl GitCommitTool {
                     && current_draft().is_ok_and(|d| !d.changes.is_empty())
                 {
                     self.panel_attempts.insert(key, Instant::now());
-                    self.generate_mode(ctx, false, false, true)?;
+                    self.generate_mode(ctx, false, false)?;
                 }
                 Ok(())
             }
@@ -717,14 +723,7 @@ impl Views for GitCommitTool {
                 }
                 let mut state = load(&key)?;
                 match field.as_str() {
-                    "backend" if BACKENDS.contains(&value.as_str()) => state.backend = value,
-                    "tag" if value == NO_TAG || state.tags.contains(&value) => {
-                        state.selected = if value == NO_TAG {
-                            String::new()
-                        } else {
-                            value
-                        }
-                    }
+                    "tag" if state.tags.contains(&value) => state.selected = value,
                     "body" if value.len() <= domain::MAX_MESSAGE => {
                         // Preserve the editing buffer, including trailing spaces/newlines.
                         // Only preview, copy and filling normalize the final message.

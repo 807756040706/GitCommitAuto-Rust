@@ -13,7 +13,6 @@ import {
   type ApiProfile,
   type AutoSettings,
 } from "./gitCommitAutoModel";
-import qr from "./gitCommitAutoAlipay.png";
 import styles from "./GitCommitAutoSettings.module.css";
 const emptySecrets: Record<string, string | null> = {};
 const promptHint =
@@ -47,8 +46,6 @@ export function GitCommitAutoSettings() {
   const [error, setError] = useState("");
   const alive = useRef(true);
   const requests = useRef(0);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const sponsorButton = useRef<HTMLButtonElement>(null);
   const set = (key: string, value: unknown) => form.setMapEntry("plugins", [id, key], value);
   const refresh = useCallback(async () => {
     const request = ++requests.current;
@@ -136,7 +133,7 @@ export function GitCommitAutoSettings() {
     if (answer.button !== "delete") return;
     const next = profiles.filter((p) => p.id !== profile.id);
     saveProfiles(next, next[0]?.id ?? "");
-    // Keep shared keys: another project's configuration can still reference them.
+    // Keep stored keys until uninstall so removing a profile remains recoverable.
     if (Object.hasOwn(secrets.value, profile.secret)) {
       const pending = { ...secrets.value };
       delete pending[profile.secret];
@@ -176,11 +173,6 @@ export function GitCommitAutoSettings() {
   return (
     <>
       <div className={styles.page} aria-label={tx("Git Commit Auto settings")}>
-        <div className={styles.sponsor}>
-          <Button ref={sponsorButton} size="small" onClick={() => dialog.current?.showModal()}>
-            {tx("☕ Support the author")}
-          </Button>
-        </div>
         <section className={styles.section}>
           <h3>{tx("API configuration")}</h3>
           <p className={styles.description}>
@@ -369,7 +361,6 @@ export function GitCommitAutoSettings() {
                 <input
                   type="radio"
                   name="gca-merge"
-                  disabled={settings.autoGenerate !== true}
                   checked={(settings.commitListenerMergeTag !== false) === value}
                   onChange={() => set("commitListenerMergeTag", value)}
                 />
@@ -393,18 +384,6 @@ export function GitCommitAutoSettings() {
             onChange={(e) => set("customPrompt", e.target.value)}
           />
         </section>
-        <dialog
-          ref={dialog}
-          className={styles.donation}
-          aria-label={tx("Support the author")}
-          onClose={() => sponsorButton.current?.focus()}
-        >
-          <img src={qr} alt={tx("Alipay donation QR code")} />
-          <p>{tx("Wishing you zero bugs and a successful first run")}</p>
-          <form method="dialog">
-            <Button type="submit">{tx("Close")}</Button>
-          </form>
-        </dialog>
       </div>
     </>
   );

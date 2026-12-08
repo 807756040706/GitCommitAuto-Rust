@@ -16,7 +16,6 @@
   .muted { color: var(--openidea-fg-muted); }
   #branch { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
   .settings { border: 0; padding: 2px 5px; background: transparent; }
-  .provider { display: flex; align-items: center; gap: 8px; }
   #backend { flex: 1; min-width: 0; padding: 2px 5px; }
   .sections { display: grid; grid-template-rows: minmax(142px,.9fr) 5px minmax(150px,1.2fr) 5px minmax(145px,1fr); flex: 1; min-height: 447px; }
   fieldset { margin: 0; padding: 6px 7px 7px; min-width: 0; min-height: 0; border: 1px solid var(--openidea-border); display: flex; flex-direction: column; gap: 7px; }
@@ -48,7 +47,6 @@
 </style>
 <main id="panel" aria-label="Git Commit Auto">
   <div class="branch"><span class="muted">当前分支：</span><strong id="branch">—</strong><button class="settings" data-action="settings" title="插件设置" aria-label="插件设置">⚙</button></div>
-  <div class="provider"><label for="backend" class="muted">生成方式</label><select id="backend"><option value="codex">Codex · 本机登录</option><option value="api">API · 当前配置</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="qwen">通义千问</option><option value="custom">自定义 API</option></select></div>
   <div class="sections" id="sections">
     <fieldset><legend>标签</legend>
       <div class="row tag-tools"><button data-action="detect">从分支识别</button><button data-action="delete">删除选中</button><button data-action="clear">清空全部</button></div>
@@ -61,8 +59,8 @@
       <textarea id="body" aria-label="不拼接标签的提交信息" placeholder="生成后可在这里编辑提交信息" spellcheck="false"></textarea>
     </fieldset>
     <div class="splitter" role="separator" aria-orientation="horizontal" aria-label="调整预览区域高度" tabindex="0" data-split="1"></div>
-    <fieldset><legend>拼接标签</legend>
-      <textarea id="preview" aria-label="拼接标签的最终预览" placeholder="[标签] 提交信息" readonly></textarea>
+    <fieldset><legend>提交信息预览</legend>
+      <textarea id="preview" aria-label="提交信息预览" placeholder="提交信息" readonly></textarea>
       <div class="row"><span class="spacer"></span><button data-action="copy">复制</button><button data-action="apply" class="primary">填入提交信息</button></div>
     </fieldset>
   </div>
@@ -96,7 +94,7 @@
   function preview() {
     let body = $('body').value.trim();
     while (/^\[[^\]\n]*\]/.test(body)) body = body.replace(/^\[[^\]\n]*\]\s*/, '');
-    $('preview').value = body && state?.selected ? `[${state.selected}] ${body}` : body;
+    $('preview').value = body && state?.mergeTag && state?.selected ? `[${state.selected}] ${body}` : body;
   }
   function controls() {
     const locked = !state || working || state.busy;
@@ -124,22 +122,18 @@
     state = s;
     $('branch').textContent = s.branch;
     $('branch').title = s.branch;
-    for (const option of $('backend').options) {
-      option.hidden = option.disabled = !!s.namedApi && !['codex', 'api'].includes(option.value);
-    }
-    $('backend').value = s.backend;
     const signature = JSON.stringify(s.tags);
     if (signature !== tagSignature) {
       tagSignature = signature;
       $('tags').replaceChildren();
-      for (const tag of ['', ...s.tags]) {
+      for (const tag of s.tags) {
         const label = document.createElement('label'); label.className = 'tag';
         const radio = document.createElement('input'); radio.type = 'radio'; radio.name = 'tag'; radio.value = tag;
         radio.addEventListener('change', () => transact(async () => {
           await flushBody();
-          await request({type:'field', field:'tag', value:tag || '（不添加标签）'});
+          await request({type:'field', field:'tag', value:tag});
         }));
-        const text = document.createElement('span'); text.textContent = tag || '（不添加标签）';
+        const text = document.createElement('span'); text.textContent = tag;
         label.append(radio, text); $('tags').append(label);
       }
     }
@@ -181,10 +175,6 @@
   $('body').addEventListener('input', () => {
     dirty = true; editRevision++; preview(); controls(); clearTimeout(saveTimer);
     saveTimer = setTimeout(() => { if (!working) transact(flushBody, false); }, 300);
-  });
-  $('backend').addEventListener('change', () => {
-    const value = $('backend').value;
-    transact(async () => { await flushBody(); await request({type:'field', field:'backend', value}); });
   });
   $('add-form').addEventListener('submit', e => {
     e.preventDefault(); const value = $('new-tag').value;

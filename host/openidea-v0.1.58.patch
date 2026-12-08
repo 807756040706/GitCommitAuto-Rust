@@ -1,5 +1,5 @@
 diff --git a/crates/ide-host/src/plugins/api.rs b/crates/ide-host/src/plugins/api.rs
-index 9919a40..98e3121 100644
+index 9919a40..c688e0b 100644
 --- a/crates/ide-host/src/plugins/api.rs
 +++ b/crates/ide-host/src/plugins/api.rs
 @@ -786,6 +786,8 @@ pub(super) struct Shared {
@@ -31,6 +31,15 @@ index 9919a40..98e3121 100644
      }
      fn begin_loopback(&self, client: &str, path: &str) -> Result<(u64, String), HostError> {
          let closed = self.shared.closed_clients.lock();
+@@ -4259,6 +4259,8 @@ impl HostApi for PluginApi {
+             .into_iter()
+             .find_map(|i| serde_json::from_value(i.decl.get("properties")?.clone()).ok())?;
+         let setting = schema.into_iter().find(|s| s.key == key)?;
++        // Git Commit Auto has one global configuration, including calls from project views.
++        let root = if self.id() == "zhanghl.git-commit-tool" { None } else { root };
+         let user = self.shared.workspace().map(|w| w.plugin_settings(self.id(), root)).unwrap_or_default();
+         let value = user.get(key).filter(|v| setting.accepts(v)).cloned().unwrap_or(setting.default);
+         serde_json::to_string(&value).ok()
 diff --git a/crates/ide-host/src/plugins/mod.rs b/crates/ide-host/src/plugins/mod.rs
 index 5ba9d66..c42eb84 100644
 --- a/crates/ide-host/src/plugins/mod.rs
@@ -162,6 +171,41 @@ index c635792..e7a3b11 100644
      if d.label.trim().is_empty() || d.label.len() > 128 || d.description.as_ref().is_some_and(|x| x.len() > 1024) {
          return Err(format!("secret {:?}: `label` 1–128 bytes, `description` up to 1 KiB", d.name));
      }
+diff --git a/crates/ide-host/tests/plugins.rs b/crates/ide-host/tests/plugins.rs
+index 31620a6..74c0a08 100644
+--- a/crates/ide-host/tests/plugins.rs
++++ b/crates/ide-host/tests/plugins.rs
+@@ -3878,6 +3878,30 @@ fn settings_actions_choose_their_layer_without_losing_the_project() {
+     }
+ }
+ 
++#[test]
++fn git_commit_auto_ignores_project_setting_overrides() {
++    let f = fixture(Limits::default());
++    let package = f._tmp.path().join("global-only-plugin");
++    copy_dir(&sample("settings-pages"), &package);
++    let manifest = package.join("plugin.toml");
++    let text = std::fs::read_to_string(&manifest).unwrap().replace("settings-pages", "zhanghl.git-commit-tool");
++    std::fs::write(manifest, text).unwrap();
++    let id = "zhanghl.git-commit-tool";
++    f.install(&package);
++    for (global, name) in [(false, "Project override"), (true, "Global configuration")] {
++        let values = serde_json::json!({ "profiles": [{ "name": name, "provider": "local", "baseUrl": "http://localhost", "model": "test", "enabled": true, "temperature": 0.7, "limit": 100 }] });
++        let layer = if global { &f.workspace.global_settings } else { &f.workspace.settings };
++        layer.lock().insert(id.into(), values.as_object().unwrap().clone());
++    }
++    for global_settings in [false, true] {
++        let inv = Invocation { global_settings, ..f.inv() };
++        let result = f.host.run_command(id, "test", None, inv).unwrap().unwrap();
++        let result: serde_json::Value = serde_json::from_str(&result).unwrap();
++        assert_eq!(result["profiles"][0]["name"], "Global configuration");
++        assert_eq!(result["hasProject"], true);
++    }
++}
++
+ /// API 1.21: radio, segmented, slider, colour and checkbox-list settings, `enumOptions` with
+ /// icons and `when` conditions reach the page; the option icons are served sanitised.
+ #[test]
 diff --git a/src/features/plugins/secrets.tsx b/src/features/plugins/secrets.tsx
 index f6838a8..e73da83 100644
 --- a/src/features/plugins/secrets.tsx
@@ -194,7 +238,7 @@ index f6838a8..e73da83 100644
        <div className={styles.muted}>
          <T>The plugin can only send these with its network requests; it cannot read them.</T>
 diff --git a/src/features/plugins/settings.tsx b/src/features/plugins/settings.tsx
-index 100df36..8d48029 100644
+index 100df36..1b243a2 100644
 --- a/src/features/plugins/settings.tsx
 +++ b/src/features/plugins/settings.tsx
 @@ -26,6 +26,8 @@ import { itemsOf } from "./projection";
@@ -206,9 +250,13 @@ index 100df36..8d48029 100644
  
  /** API 1.21: a label, hint and package icon for one `enum` value. */
  interface SettingOption {
-@@ -685,7 +687,12 @@ export function projectSettings(pluginId: string, decl: SettingsDecl): () => voi
+@@ -683,16 +685,23 @@ export function projectSettings(pluginId: string, decl: SettingsDecl): () => voi
+     {
+       id,
        title: decl.title,
-       projectScope: true,
+-      projectScope: true,
++      projectScope: pluginId !== GIT_COMMIT_AUTO_ID,
++      hideReset: pluginId === GIT_COMMIT_AUTO_ID,
        keywords: ["plugin", pluginId, ...keywords(decl)],
 -      component: pages.length ? undefined : settingsPage(pluginId, decl),
 +      component:
@@ -220,11 +268,87 @@ index 100df36..8d48029 100644
      },
      // In the manifest's order, not alphabetically by title.
      ...pages.map((p, i) => ({
+       id: pluginSettingsSubPageId(pluginId, p.id),
+       title: p.title,
+       order: i,
+-      projectScope: true,
++      projectScope: pluginId !== GIT_COMMIT_AUTO_ID,
++      hideReset: pluginId === GIT_COMMIT_AUTO_ID,
+       keywords: [pluginId, decl.title, ...keywords(p)],
+       component: settingsPage(pluginId, p),
+     })),
+diff --git a/src/features/plugins/settingsPages.ts b/src/features/plugins/settingsPages.ts
+index 6acc7fe..66559a2 100644
+--- a/src/features/plugins/settingsPages.ts
++++ b/src/features/plugins/settingsPages.ts
+@@ -8,6 +8,7 @@ import { languageListChanged } from "@/platform/languageList";
+ import { lazyComponent, lazyWhen } from "@/ui";
+ import { registerOverlay, registerSettingsPage } from "@/workbench/contributions";
+ import { pluginsBackend } from "./backend";
++import { askNetPermission } from "./netAsk";
+ import { ConsentDialogHost, provideConsentDialog } from "./consent";
+ import { defineCoreUiPoints, pluginActionId } from "./corePoints";
+ import { trackIconTheme } from "./iconThemes";
+@@ -82,8 +83,27 @@ function defineSettingsUiPoints(): () => void {
+ 
+ function followSettingsPluginChanges(): () => void {
+   let refreshTimer: ReturnType<typeof setTimeout> | null = null;
++  const prompts = new Map<string, AbortController>();
+   const off = pluginsBackend().onEvent((e) => {
+     switch (e.type) {
++      case "promptRequested": {
++        if (e.prompt.kind !== "netPermission" || prompts.has(e.promptId)) break;
++        const controller = new AbortController();
++        prompts.set(e.promptId, controller);
++        void askNetPermission(e.pluginId, e.prompt.host, e.prompt.sessionOnly, controller.signal)
++          .catch(() => null)
++          .then(async (answer) => {
++            if (prompts.get(e.promptId) !== controller) return;
++            prompts.delete(e.promptId);
++            await pluginsBackend().answerPrompt(e.promptId, answer);
++          })
++          .catch(() => {});
++        break;
++      }
++      case "promptClosed":
++        prompts.get(e.promptId)?.abort();
++        prompts.delete(e.promptId);
++        break;
+       case "runTargetsChanged":
+         void refreshRunTargets(false).catch(() => {});
+         break;
+@@ -108,6 +128,13 @@ function followSettingsPluginChanges(): () => void {
+   return () => {
+     if (refreshTimer) clearTimeout(refreshTimer);
+     off();
++    for (const [promptId, controller] of prompts) {
++      controller.abort();
++      void pluginsBackend()
++        .answerPrompt(promptId, null)
++        .catch(() => {});
++    }
++    prompts.clear();
+   };
+ }
+ 
+diff --git a/src/features/settings/dialog/SettingsDialog.tsx b/src/features/settings/dialog/SettingsDialog.tsx
+index d0513ee..69698de 100644
+--- a/src/features/settings/dialog/SettingsDialog.tsx
++++ b/src/features/settings/dialog/SettingsDialog.tsx
+@@ -204,7 +204,7 @@ function PageHost({
+                 </span>
+               </div>
+               <div ref={setHeaderSlot} className={styles.headerSlot} />
+-              {dirty && (
++              {dirty && !page?.hideReset && (
+                 <button type="button" className={styles.reset} onClick={onReset}>
+                   <T>Reset</T>
+                 </button>
 diff --git a/src/platform/locales/text/en.json b/src/platform/locales/text/en.json
-index f1f12c5..5abbf9b 100644
+index f1f12c5..cca03cb 100644
 --- a/src/platform/locales/text/en.json
 +++ b/src/platform/locales/text/en.json
-@@ -5926,5 +5926,58 @@
+@@ -5926,5 +5926,54 @@
    "Subversion commands run by the IDE appear here.": "Subversion commands run by the IDE appear here.",
    "Version control commands run by the IDE appear here.": "Version control commands run by the IDE appear here.",
    "A newer format cannot be changed back, and older Subversion clients cannot read the working copy.": "A newer format cannot be changed back, and older Subversion clients cannot read the working copy.",
@@ -261,9 +385,6 @@ index f1f12c5..5abbf9b 100644
 +  "Exclude tag": "Exclude tag",
 +  "Use a custom prompt instead of the default": "Use a custom prompt instead of the default",
 +  "Custom prompt": "Custom prompt",
-+  "Support the author": "Support the author",
-+  "Alipay donation QR code": "Alipay donation QR code",
-+  "☕ Support the author": "☕ Support the author",
 +  "API configuration": "API configuration",
 +  "All information stays on this device. API keys are encrypted in the operating system credential store.": "All information stays on this device. API keys are encrypted in the operating system credential store.",
 +  "Profile name:": "Profile name:",
@@ -278,17 +399,16 @@ index f1f12c5..5abbf9b 100644
 +  "Copy the generated commit message to the clipboard": "Copy the generated commit message to the clipboard",
 +  "Generate and fill the message when the Commit window opens; preserve manually edited messages.": "Generate and fill the message when the Commit window opens; preserve manually edited messages.",
 +  "Prompt settings": "Prompt settings",
-+  "Wishing you zero bugs and a successful first run": "Wishing you zero bugs and a successful first run",
 +  "English": "English",
 +  "Custom system prompt for generating commit messages.\nLeave empty to use the default prompt.\n\nAvailable context:\n- Git diff is appended to the user message automatically\n\nExample:\nYou generate conventional commit messages.\nFormat: <type>(<scope>): <description>": "Custom system prompt for generating commit messages.\nLeave empty to use the default prompt.\n\nAvailable context:\n- Git diff is appended to the user message automatically\n\nExample:\nYou generate conventional commit messages.\nFormat: <type>(<scope>): <description>",
 +  "Delete profile “{name}”?": "Delete profile “{name}”?",
 +  "Choose API profile": "Choose API profile"
  }
 diff --git a/src/platform/locales/text/zh.json b/src/platform/locales/text/zh.json
-index c3c36f7..a6eefd6 100644
+index c3c36f7..916bef9 100644
 --- a/src/platform/locales/text/zh.json
 +++ b/src/platform/locales/text/zh.json
-@@ -12816,5 +12816,58 @@
+@@ -12816,5 +12816,54 @@
    "Subversion commands run by the IDE appear here.": "IDE 运行的 Subversion 命令会显示在这里。",
    "Version control commands run by the IDE appear here.": "IDE 运行的版本控制命令会显示在这里。",
    "A newer format cannot be changed back, and older Subversion clients cannot read the working copy.": "较新的格式无法改回，旧版 Subversion 客户端将无法读取该工作副本。",
@@ -325,9 +445,6 @@ index c3c36f7..a6eefd6 100644
 +  "Exclude tag": "不拼接标签",
 +  "Use a custom prompt instead of the default": "使用自定义提示词替代默认提示词",
 +  "Custom prompt": "自定义提示词",
-+  "Support the author": "打赏她",
-+  "Alipay donation QR code": "支付宝收款二维码",
-+  "☕ Support the author": "☕ 打赏她",
 +  "API configuration": "API 配置",
 +  "All information stays on this device. API keys are encrypted in the operating system credential store.": "全部信息保存在本地。API 密钥通过操作系统密钥链加密存储。",
 +  "Profile name:": "配置名称：",
@@ -342,9 +459,63 @@ index c3c36f7..a6eefd6 100644
 +  "Copy the generated commit message to the clipboard": "生成后将 commit 信息自动复制到剪贴板",
 +  "Generate and fill the message when the Commit window opens; preserve manually edited messages.": "启用后，打开 Commit 窗口时自动生成并填入提交信息；保留手动编辑的消息。",
 +  "Prompt settings": "提示词设置",
-+  "Wishing you zero bugs and a successful first run": "愿小主，零 Bug，一遍过",
 +  "English": "英语",
 +  "Custom system prompt for generating commit messages.\nLeave empty to use the default prompt.\n\nAvailable context:\n- Git diff is appended to the user message automatically\n\nExample:\nYou generate conventional commit messages.\nFormat: <type>(<scope>): <description>": "自定义系统提示词，用于生成 commit 信息。\n留空则使用默认提示词。\n\n可用上下文：\n- Git diff 会自动附加到用户消息中\n\n示例：\n你是 commit 信息生成器，生成规范化的 commit 信息。\n格式：<type>(<scope>): <description>",
 +  "Delete profile “{name}”?": "确定删除配置“{name}”？",
 +  "Choose API profile": "选择配置"
+ }
+diff --git a/src/workbench/contributions.ts b/src/workbench/contributions.ts
+index 4f6ff21..d3eab3f 100644
+--- a/src/workbench/contributions.ts
++++ b/src/workbench/contributions.ts
+@@ -1519,6 +1519,8 @@ export interface SettingsPageContribution {
+   component?: ComponentType;
+   /** The page edits settings that a project can override (Global / This project switch). */
+   projectScope?: boolean;
++  /** Hide the page reset action while retaining Apply / Cancel transactions. */
++  hideReset?: boolean;
+   /** The page fills the area under the header edge to edge, without the usual padding. */
+   bleed?: boolean;
+   /** The scope the switch starts on (default: global). */
+diff --git a/src/workbench/toolwindows/store.test.ts b/src/workbench/toolwindows/store.test.ts
+index 8b390f8..8c417a1 100644
+--- a/src/workbench/toolwindows/store.test.ts
++++ b/src/workbench/toolwindows/store.test.ts
+@@ -897,3 +897,22 @@ describe("hide open tool windows on shortcut", () => {
+     expect(useToolWindowLayout.getState().focusRequest?.id).toBe("terminal");
+   });
+ });
++
++it("does not restore Git Commit Auto before its plugin registers, but permits opening it manually", () => {
++  const id = "plugin.zhanghl.git-commit-tool.commit-tool";
++  localStorage.setItem(
++    "openidea.layout.v1:/work/saved",
++    JSON.stringify({ v: 2, visible: { right: id, left: "project" } }),
++  );
++  loadToolWindowLayout("/work/saved");
++  expect(useToolWindowLayout.getState().visible.right).toBeNull();
++  disposers.push(
++    registerToolWindow({ id, title: "Git Commit Auto", icon: "plugin", anchor: "right", component: Empty }),
++  );
++  showToolWindow(id);
++  expect(isToolWindowVisible(id)).toBe(true);
++  expect(isToolWindowVisible("project")).toBe(true);
++  loadToolWindowLayout("/work/saved");
++  expect(isToolWindowVisible(id)).toBe(false);
++  expect(isToolWindowVisible("project")).toBe(true);
++});
+diff --git a/src/workbench/toolwindows/store.ts b/src/workbench/toolwindows/store.ts
+index 5df0f44..6e74c60 100644
+--- a/src/workbench/toolwindows/store.ts
++++ b/src/workbench/toolwindows/store.ts
+@@ -398,7 +398,9 @@ function withoutSessionWindows(visible: SlotRecord): SlotRecord {
+   const out = { ...visible };
+   for (const slot of SLOTS) {
+     const id = out[slot];
+-    if (id && windows.get(id)?.sessionContent) out[slot] = null;
++    // Git Commit Auto is opened explicitly, even when an older layout saved it as visible.
++    if (id && (windows.get(id)?.sessionContent || id === "plugin.zhanghl.git-commit-tool.commit-tool"))
++      out[slot] = null;
+   }
+   return out;
  }

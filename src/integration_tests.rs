@@ -217,6 +217,7 @@ fn setup() -> MockHost {
     let (_, key) = project_key(&h.invocation()).unwrap();
     let mut s = ProjectState::fresh();
     s.backend = "openai".into();
+    h.set_setting("configuration", r#""openai""#);
     s.add_tag("本次迭代").unwrap();
     save(&key, &s).unwrap();
     h.set_secret("api-openai", "test-key");
@@ -376,7 +377,7 @@ fn disabling_auto_generate_blocks_queued_timer() {
 
 #[test]
 fn no_tag_placeholder_cannot_be_a_tag() {
-    assert!(ProjectState::fresh().add_tag(NO_TAG).is_err());
+    assert!(ProjectState::fresh().add_tag(domain::NO_TAG).is_err());
 }
 
 #[test]
@@ -548,8 +549,8 @@ fn automatic_fill_can_omit_tag_without_removing_the_selected_tag() {
     let h = setup();
     let mut p = GitCommitTool::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
-    p.generate_mode(&h.invocation(), false, true, false)
-        .unwrap();
+    h.set_setting("commitListenerMergeTag", "false");
+    p.generate_mode(&h.invocation(), false, true).unwrap();
     p.tick(&key).unwrap();
     assert_eq!(h.commit_draft().unwrap().message, "feat: update");
     assert_eq!(load(&key).unwrap().selected, "本次迭代");
@@ -643,4 +644,93 @@ fn deleting_all_named_profiles_does_not_restore_legacy_provider_modes() {
     assert_eq!(snapshot["state"]["backend"], "api");
     assert!(p.generate(&h.invocation(), false).is_err());
     assert!(p.running.is_empty());
+}
+
+#[test]
+fn global_backend_overrides_a_saved_panel_choice() {
+    let h = setup();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    let mut state = load(&key).unwrap();
+    state.backend = "codex".into();
+    save(&key, &state).unwrap();
+    let mut p = GitCommitTool::default();
+    p.generate(&h.invocation(), false).unwrap();
+    assert_eq!(p.running[&key].state.backend, "openai");
+    p.tick(&key).unwrap();
+}
+
+#[test]
+fn manual_generation_preview_copy_and_tag_changes_honor_global_merge_switch() {
+    let h = setup();
+    h.set_setting("commitListenerMergeTag", "false");
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    let mut p = GitCommitTool::default();
+    p.generate(&h.invocation(), false).unwrap();
+    p.tick(&key).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "feat: update");
+    let snapshot = frame(&mut p, &h, serde_json::json!({"type":"ready"}));
+    assert_eq!(snapshot["state"]["preview"], "feat: update");
+    assert_eq!(snapshot["state"]["mergeTag"], false);
+    let mut state = load(&key).unwrap();
+    state.add_tag("Next iteration").unwrap();
+    p.sync_tag(&key, &mut state);
+    assert_eq!(h.commit_draft().unwrap().message, "feat: update");
+    p.frame_event(
+        ui::Event::Field {
+            field: "body".into(),
+            value: "[stale] feat: update".into(),
+        },
+        &h.invocation(),
+    )
+    .unwrap();
+    p.action("copy", &h.invocation()).unwrap();
+    assert_eq!(h.clipboard().as_deref(), Some("feat: update"));
+    p.action("apply", &h.invocation()).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "feat: update");
+}
+
+#[test]
+fn generation_completion_uses_the_latest_global_tag_policy() {
+    for (initial, latest) in [(true, false), (false, true)] {
+        let h = setup();
+        h.set_setting(
+            "commitListenerMergeTag",
+            if initial { "true" } else { "false" },
+        );
+        let (_, key) = project_key(&h.invocation()).unwrap();
+        let mut p = GitCommitTool::default();
+        p.generate(&h.invocation(), false).unwrap();
+        h.set_setting(
+            "commitListenerMergeTag",
+            if latest { "true" } else { "false" },
+        );
+        p.tick(&key).unwrap();
+        let snapshot = frame(&mut p, &h, serde_json::json!({"type":"ready"}));
+        assert_eq!(
+            snapshot["state"]["preview"].as_str().unwrap(),
+            h.commit_draft().unwrap().message
+        );
+    }
+}
+
+#[test]
+fn automatic_preview_copies_the_same_message_as_the_global_preview() {
+    for merge in [true, false] {
+        let h = setup();
+        h.set_setting("autoCopy", "true");
+        h.set_setting(
+            "commitListenerMergeTag",
+            if merge { "true" } else { "false" },
+        );
+        let (_, key) = project_key(&h.invocation()).unwrap();
+        let mut p = GitCommitTool::default();
+        p.generate_mode(&h.invocation(), false, false).unwrap();
+        p.tick(&key).unwrap();
+        let snapshot = frame(&mut p, &h, serde_json::json!({"type":"ready"}));
+        assert_eq!(
+            snapshot["state"]["preview"].as_str(),
+            h.clipboard().as_deref()
+        );
+        assert!(h.commit_draft().unwrap().message.is_empty());
+    }
 }

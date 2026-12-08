@@ -74,6 +74,16 @@ function bridge(initialError) {
   h.drop=false;d.getElementById('reconnect').click();await wait(()=>d.getElementById('reconnect').hidden);passed.push('missing reply timeout and explicit reconnection');
   h.state.tags=['<img src=x onerror=alert(1)>'];h.state.body='</scr'+'ipt><scr'+'ipt>attack()</scr'+'ipt>';h.emit();
   check(d.querySelectorAll('#tags img').length===0&&d.getElementById('body').value===h.state.body,'text interpreted as HTML');passed.push('untrusted content stays text');
+  w=await boot();h=w.testHost;d=w.document;
+  h.state.busy=true;h.emit();
+  h.emit({state:null,stream:{body:'feat: real delta',preview:'[验收] feat: real delta'}});
+  check(d.getElementById('body').value==='feat: real delta','stream delta was not rendered immediately');
+  h.emit({state:null,epoch:'stale-instance',stream:{body:'stale stream',preview:'stale'}});
+  check(d.getElementById('body').value==='feat: real delta','foreign stream epoch replaced output');
+  h.state.busy=false;h.state.body='feat: final';h.state.preview='[验收] feat: final';h.emit();
+  h.emit({state:null,stream:{body:'late partial',preview:'late'}});
+  check(d.getElementById('body').value==='feat: final','late partial replaced completed result');
+  passed.push('real stream deltas render immediately and ignore stale or completed updates');
   w=await boot(true);d=w.document;check(!d.getElementById('reconnect').hidden&&!d.getElementById('reconnect').disabled,'initial error cannot reconnect');
   d.getElementById('reconnect').click();await wait(()=>d.getElementById('status').textContent==='ready');passed.push('initial handshake failure recovery');
   window.testResults={passed};result.textContent=passed.map(s=>'PASS: '+s).join('\n');

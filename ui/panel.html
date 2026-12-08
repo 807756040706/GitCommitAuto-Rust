@@ -154,6 +154,10 @@
       if (message.epoch !== epoch) return;
       if (message.serial > serial) { serial = message.serial; update(message.state); }
     }
+    if (message.stream && state?.busy && message.epoch === epoch && message.serial > serial) {
+      serial = message.serial;
+      update({...state, body:message.stream.body, preview:message.stream.preview});
+    }
     if (message.client !== client) return;
     const waiter = pending.get(message.id);
     if (waiter) { clearTimeout(waiter.timer); pending.delete(message.id); message.error ? waiter.reject(new Error(message.error)) : waiter.resolve(message); }

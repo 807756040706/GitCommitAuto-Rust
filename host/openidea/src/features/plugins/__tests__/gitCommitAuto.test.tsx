@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { setLocale } from "@/platform/i18n";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SettingsFormContext, useSettingsPages } from "@/workbench/contributions";
 import { useSettingsFormFor } from "@/features/settings/components/context";
 import {
@@ -11,6 +11,7 @@ import {
   stagedValue,
   useSettingsDialog,
 } from "@/features/settings/model/staging";
+import { MessagesHost } from "@/workbench/messages";
 import { SettingsWindow } from "@/features/settings/window/SettingsWindow";
 import { useProject } from "@/platform/project";
 import { createMemoryPluginsBackend, setPluginsBackend } from "../backend";
@@ -26,7 +27,15 @@ beforeEach(async () => {
   useProject.setState({ settings: null, project: null });
   openSettings();
   run.mockReset();
-  run.mockResolvedValue(JSON.stringify({ busy: false, secrets: {} }));
+  let requestId: string | undefined;
+  run.mockImplementation(async (...args: unknown[]) => {
+    if (args[1] === "test-connection") {
+      expect(writeKey).not.toHaveBeenCalled();
+      requestId = JSON.parse(String(args[2])).requestId;
+      return "";
+    }
+    return JSON.stringify({ busy: false, secrets: {}, result: requestId ? { requestId, success: true } : undefined });
+  });
   writeKey.mockClear();
   setPluginsBackend({ ...createMemoryPluginsBackend([]), runCommand: run, setSecret: writeKey });
   dispose = projectSettings(id, {
@@ -76,14 +85,14 @@ it("adds a named profile with exactly one key field and keeps secret values out 
   expect(writeKey).not.toHaveBeenCalled();
   await waitFor(() => expect(run).toHaveBeenCalled());
 });
-it("keeps key editing in memory and saves it before running verification", async () => {
+it("keeps key editing in memory and saves it only after successful verification", async () => {
   render(<Harness />);
   fireEvent.click(screen.getByRole("button", { name: "新增配置" }));
   fireEvent.change(screen.getByRole("textbox", { name: "API 地址" }), { target: { value: "https://example.com/v1" } });
   fireEvent.change(screen.getByRole("textbox", { name: "模型名称" }), { target: { value: "m" } });
   fireEvent.change(screen.getByLabelText("API 密钥"), { target: { value: "synthetic-secret" } });
   fireEvent.click(screen.getByRole("button", { name: "校验并保存" }));
-  await waitFor(() => expect(run).toHaveBeenCalledWith(id, "test-connection", null, null, [], "global"));
+  await waitFor(() => expect(writeKey).toHaveBeenCalled());
   expect(writeKey).toHaveBeenCalledWith(id, expect.stringMatching(/^api-profile-/), "synthetic-secret");
   expect(JSON.stringify(useProject.getState().settings)).not.toContain("synthetic-secret");
   expect(screen.getByLabelText("API 密钥")).toHaveValue("");
@@ -116,7 +125,7 @@ it("restores the selected legacy profile before editing or testing", async () =>
   expect(screen.getByLabelText("模型名称")).toHaveValue("legacy-model");
   fireEvent.change(screen.getByLabelText("API 密钥"), { target: { value: "synthetic-secret" } });
   fireEvent.click(screen.getByRole("button", { name: "校验并保存" }));
-  await waitFor(() => expect(run).toHaveBeenCalledWith(id, "test-connection", null, null, [], "global"));
+  await waitFor(() => expect(writeKey).toHaveBeenCalled());
   const saved = useProject.getState().settings?.plugins?.[id] as Record<string, unknown>;
   expect(saved.selectedApiProfile).toBe("deepseek");
   expect(saved.configuration).toBe("api");
@@ -172,53 +181,51 @@ it("allows slow connection status requests to finish before scheduling the next 
   }
 });
 
-it("refreshes the current scope after saving a key staged in another scope", async () => {
-  run.mockImplementation(async (...args: unknown[]) =>
-    JSON.stringify({ busy: false, secrets: {}, status: args[5] === "project" ? "当前项目状态" : "全局状态" }),
-  );
-  const { rerender } = render(<Harness scope="global" />);
-  fireEvent.click(screen.getByRole("button", { name: "新增配置" }));
-  fireEvent.change(screen.getByLabelText("API 密钥"), { target: { value: "synthetic-secret" } });
-  rerender(<Harness scope="project" />);
-  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("当前项目状态"));
-  await act(async () => {
-    await applySettings();
+it("native Apply cannot bypass failed connection verification", async () => {
+  run.mockImplementation(async (...args: unknown[]) => {
+    if (args[1] === "test-connection") throw new Error("HTTP 401");
+    return JSON.stringify({ busy: false, secrets: {} });
   });
-  expect(writeKey).toHaveBeenCalled();
-  expect(run.mock.calls.at(-1)?.[5]).toBe("project");
-  expect(screen.getByRole("status")).toHaveTextContent("当前项目状态");
+  render(<Harness />);
+  fireEvent.click(screen.getByRole("button", { name: "新增配置" }));
+  fireEvent.change(screen.getByLabelText("API 地址"), { target: { value: "https://example.com/v1" } });
+  fireEvent.change(screen.getByLabelText("模型名称"), { target: { value: "m" } });
+  fireEvent.change(screen.getByLabelText("API 密钥"), { target: { value: "synthetic-secret" } });
+  const before = useProject.getState().settings;
+  await act(async () => {
+    expect(await applySettings()).toBe(false);
+  });
+  expect(writeKey).not.toHaveBeenCalled();
+  expect(useProject.getState().settings).toEqual(before);
 });
 
-it.each(["test-connection", "cancel-connection-test"])(
-  "refreshes the current scope after delayed %s",
-  async (command) => {
-    let finish!: (value: string) => void;
-    run.mockImplementation(async (...args: unknown[]) => {
-      if (args[1] === command)
-        return new Promise<string>((resolve) => {
-          finish = resolve;
-        });
-      return JSON.stringify({
-        busy: command === "cancel-connection-test" && args[5] === "global",
-        secrets: {},
-        status: args[5] === "project" ? "当前项目状态" : "全局状态",
-      });
+it("ignores a success from another request and preserves edits after cancellation", async () => {
+  let requestId = "";
+  let cancelled = false;
+  run.mockImplementation(async (...args: unknown[]) => {
+    if (args[1] === "test-connection") {
+      requestId = JSON.parse(String(args[2])).requestId;
+      return "";
+    }
+    if (args[1] === "cancel-connection-test") {
+      cancelled = true;
+      return "";
+    }
+    return JSON.stringify({
+      busy: !!requestId && !cancelled,
+      secrets: {},
+      result: { requestId: "old-request", success: true },
     });
-    const { rerender } = render(<Harness scope="global" />);
-    const button = await screen.findByRole("button", {
-      name: command === "test-connection" ? "校验并保存" : "取消校验",
-    });
-    fireEvent.click(button);
-    await waitFor(() => expect(run.mock.calls.some((args) => args[1] === command)).toBe(true));
-    rerender(<Harness scope="project" />);
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("当前项目状态"));
-    await act(async () => {
-      finish("ok");
-    });
-    expect(run.mock.calls.at(-1)?.[5]).toBe("project");
-    expect(screen.getByRole("status")).toHaveTextContent("当前项目状态");
-  },
-);
+  });
+  render(<Harness />);
+  fireEvent.click(screen.getByRole("button", { name: "校验并保存" }));
+  await waitFor(() => expect(requestId).not.toBe(""));
+  expect(writeKey).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "取消校验" }));
+  await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+  expect(writeKey).not.toHaveBeenCalled();
+  expect(useProject.getState().settings).toBeNull();
+});
 
 it("keeps settings global with no scope switch, reset or donation even after editing", async () => {
   useProject.setState({ project: { root: "/synthetic", name: "synthetic" } as never });
@@ -245,4 +252,97 @@ it("allows the global tag policy to change when automatic filling is disabled", 
   expect(stagedValue(useSettingsDialog.getState(), "global", "plugins")).toMatchObject({
     [id]: { commitListenerMergeTag: false },
   });
+});
+
+it("never persists settings or keys when connection verification fails", async () => {
+  const before = useProject.getState().settings;
+  run.mockImplementation(async (...args: unknown[]) => {
+    if (args[1] === "test-connection") throw new Error("API 请求失败（HTTP 401）：API Key 无效或没有权限");
+    return JSON.stringify({ busy: false, secrets: {} });
+  });
+  render(<Harness />);
+  fireEvent.click(screen.getByRole("button", { name: "新增配置" }));
+  fireEvent.change(screen.getByLabelText("API 地址"), { target: { value: "https://example.com/v1" } });
+  fireEvent.change(screen.getByLabelText("模型名称"), { target: { value: "m" } });
+  fireEvent.change(screen.getByLabelText("API 密钥"), { target: { value: "synthetic-failing-key" } });
+  fireEvent.click(screen.getByRole("button", { name: "校验并保存" }));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("401"));
+  expect(writeKey).not.toHaveBeenCalled();
+  expect(useProject.getState().settings).toEqual(before);
+  expect(screen.getByLabelText("API 密钥")).toHaveValue("synthetic-failing-key");
+});
+
+it("validates the final selection without testing untouched profiles visited in the dropdown", async () => {
+  render(<Harness />);
+  fireEvent.click(screen.getByRole("button", { name: "选择配置" }));
+  fireEvent.click(screen.getByRole("option", { name: "自定义 API" }));
+  fireEvent.click(screen.getByRole("button", { name: "选择配置" }));
+  fireEvent.click(screen.getByRole("option", { name: "Codex · 本机登录" }));
+  fireEvent.click(screen.getByRole("button", { name: "校验并保存" }));
+  await waitFor(() => expect(run.mock.calls.some((args) => args[1] === "test-connection")).toBe(true));
+  await waitFor(() => expect(useSettingsDialog.getState().saving).toBe(false));
+  const checked = run.mock.calls
+    .filter((args) => args[1] === "test-connection")
+    .map((args) => JSON.parse(String(args[2])).backend);
+  expect(checked).toEqual(["codex"]);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("deleting a profile does not test the unconfigured automatic fallback", async () => {
+  useProject.setState({
+    settings: {
+      plugins: { [id]: { configuration: "custom", customEndpoint: "https://example.com/v1", customModel: "m" } },
+    } as never,
+  });
+  closeSettings();
+  openSettings();
+  render(
+    <>
+      <Harness />
+      <MessagesHost />
+    </>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "删除配置" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "删除配置" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  await act(async () => {
+    expect(await applySettings()).toBe(true);
+  });
+  expect(run.mock.calls.some((args) => args[1] === "test-connection")).toBe(false);
+  const saved = useProject.getState().settings?.plugins?.[id] as Record<string, unknown>;
+  expect((saved.apiProfiles as { id: string }[]).some((p) => p.id === "custom")).toBe(false);
+});
+
+it("a failed streaming result keeps the previous persisted settings and key", async () => {
+  let requestId = "";
+  run.mockImplementation(async (...args: unknown[]) => {
+    if (args[1] === "test-connection") {
+      requestId = JSON.parse(String(args[2])).requestId;
+      return "";
+    }
+    return JSON.stringify({
+      busy: false,
+      secrets: { "api-custom": true },
+      status: "连接失败：响应不完整",
+      result: requestId ? { requestId, success: false } : undefined,
+    });
+  });
+  useProject.setState({
+    settings: {
+      plugins: {
+        [id]: { configuration: "custom", customEndpoint: "https://example.com/v1", customModel: "old-model" },
+      },
+    } as never,
+  });
+  closeSettings();
+  openSettings();
+  const before = useProject.getState().settings;
+  render(<Harness />);
+  fireEvent.change(screen.getByLabelText("模型名称"), { target: { value: "changed-model" } });
+  fireEvent.change(screen.getByLabelText("API 密钥"), { target: { value: "candidate-key" } });
+  fireEvent.click(screen.getByRole("button", { name: "校验并保存" }));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("响应不完整"));
+  expect(writeKey).not.toHaveBeenCalled();
+  expect(useProject.getState().settings).toEqual(before);
+  expect(screen.getByLabelText("API 密钥")).toHaveValue("candidate-key");
 });

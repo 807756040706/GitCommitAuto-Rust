@@ -3,9 +3,7 @@ mod preferences;
 mod providers;
 mod ui;
 
-use domain::{
-    BACKENDS, Config, ProjectState, changes_hash, clean_message, hash, prompts, request_hash,
-};
+use domain::{Config, ProjectState, changes_hash, clean_message, hash, prompts, request_hash};
 use openidea_plugin::views::{Body, View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
     CommitDraft, Context, Error, Event, EventKind, Invocation, NotificationLevel, Plugin, host,
@@ -16,9 +14,18 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 const VIEW: &str = "commit-tool";
+// Official SDK minimum; the companion host accelerates only this namespaced stream timer.
+const STREAM_INTERVAL_MS: u32 = 250;
 
 struct Running {
     fill: bool,
+    expected_revision: u64,
+    last_written: String,
+    last_preview: String,
+    streaming_blocked: bool,
+    cancelled: bool,
+    stream_timer: String,
+    cancel_timer: String,
     transport: Transport,
     draft: CommitDraft,
     config: Config,
@@ -28,7 +35,56 @@ struct Running {
     task: host::Task,
 }
 
+impl Running {
+    fn write_partial(&mut self, text: &str) -> Result<(), Error> {
+        if !self.fill || self.streaming_blocked || text.is_empty() || text == self.last_written {
+            return Ok(());
+        }
+        match host::set_commit_message(self.expected_revision, text) {
+            Ok(()) => {
+                // Pinned OpenIDEA 0.1.58 increments once for a changed message; concurrent edits make the next CAS stale.
+                self.expected_revision += 1;
+                self.last_written = text.to_owned();
+                Ok(())
+            }
+            Err(Error::Stale) => {
+                self.streaming_blocked = true;
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn restore_draft(&mut self) {
+        if self.fill && !self.streaming_blocked && self.last_written != self.draft.message {
+            // Never restore over a user edit or changed selection.
+            if let Err(error) =
+                host::set_commit_message(self.expected_revision, &self.draft.message)
+                && !matches!(error, Error::Stale)
+            {
+                host::notify(
+                    NotificationLevel::Warning,
+                    "Git Commit Auto",
+                    "未能恢复原草稿，请检查提交框中的部分结果",
+                );
+            }
+        }
+    }
+}
+
+fn generation_status(text: &str, detail: &str, busy: bool) {
+    let _ = host::set_window_status_item(
+        "generation",
+        &openidea_plugin::StatusItem {
+            text: format!("Git Commit Auto · {text}"),
+            tooltip: Some(detail.into()),
+            command: busy.then(|| "cancel".into()),
+        },
+    );
+}
+
 struct SettingsTest {
+    request_id: Option<String>,
     backend: String,
     task: host::Task,
     transport: Transport,
@@ -43,9 +99,11 @@ pub struct GitCommitTool {
     panel_attempts: HashMap<String, Instant>,
     auto_pending: HashSet<String>,
     ui_serial: u64,
+    generation_serial: u64,
     ui_epoch: Option<String>,
     settings_tests: HashMap<String, SettingsTest>,
     settings_statuses: HashMap<String, String>,
+    settings_results: HashMap<String, (String, bool)>,
 }
 
 fn project_key(ctx: &Invocation) -> Result<(host::Project, String), Error> {
@@ -89,27 +147,38 @@ fn auto_generate(ctx: &Invocation) -> bool {
 
 impl GitCommitTool {
     fn test_connection(&mut self, ctx: &Invocation) -> Result<(), Error> {
+        let backend = host::setting_string("configuration").unwrap_or_else(|| "codex".into());
+        let config = configuration(&backend, ctx)?;
+        self.start_settings_test(ctx, &backend, &config, None, None)
+    }
+
+    fn start_settings_test(
+        &mut self,
+        ctx: &Invocation,
+        backend: &str,
+        config: &Config,
+        candidate_key: Option<&str>,
+        request_id: Option<String>,
+    ) -> Result<(), Error> {
         let (project, key) = project_key(ctx)?;
         if self.settings_tests.contains_key(&key) {
             return Err("本项目已有连接测试，请先取消或等待完成".into());
         }
-        let backend = host::setting_string("configuration").unwrap_or_else(|| "codex".into());
-        if !BACKENDS.contains(&backend.as_str()) {
-            return Err("未知生成方式".into());
-        }
-        let config = configuration(&backend, ctx)?;
+        self.settings_results.remove(&key);
         let task = host::begin_task("Git Commit Auto：测试连接", true);
-        let transport = Transport::start(
-            &backend,
-            &config,
+        let transport = Transport::start_with_key(
+            backend,
+            config,
             "You are testing a connection. Reply only OK.",
             "Reply OK. No project files are needed.",
             &project,
+            candidate_key,
         )?;
         self.settings_tests.insert(
             key.clone(),
             SettingsTest {
-                backend: backend.clone(),
+                request_id,
+                backend: backend.to_owned(),
                 task,
                 transport,
                 started: Instant::now(),
@@ -133,6 +202,9 @@ impl GitCommitTool {
     fn cancel_settings_test(&mut self, key: &str) {
         if let Some(test) = self.settings_tests.remove(key) {
             test.transport.cancel();
+            if let Some(id) = test.request_id {
+                self.settings_results.insert(key.into(), (id, false));
+            }
             self.settings_test_status(key, false, &format!("{} 连接测试已取消", test.backend));
         }
         host::cancel_schedule(&format!("settings-test-{key}"));
@@ -149,6 +221,7 @@ impl GitCommitTool {
         } else {
             test.transport.poll()
         };
+        let success = matches!(&result, Ok(Some(_)));
         let status = match result {
             Ok(None) => {
                 if host::schedule(&format!("settings-test-{key}"), 250).is_ok() {
@@ -161,6 +234,9 @@ impl GitCommitTool {
             Err(error) => format!("连接失败：{error}"),
         };
         test.transport.cancel();
+        if let Some(id) = test.request_id {
+            self.settings_results.insert(key.into(), (id, success));
+        }
         self.settings_test_status(key, false, &format!("{}：{status}", test.backend));
     }
 }
@@ -209,7 +285,23 @@ impl GitCommitTool {
     }
 
     fn generate_mode(&mut self, ctx: &Invocation, force: bool, fill: bool) -> Result<(), Error> {
+        let result = self.start_generation(ctx, force, fill);
+        if let Err(error) = &result
+            && !project_key(ctx).is_ok_and(|(_, key)| self.running.contains_key(&key))
+        {
+            generation_status("生成失败", &error.to_string(), false);
+        }
+        result
+    }
+
+    fn start_generation(&mut self, ctx: &Invocation, force: bool, fill: bool) -> Result<(), Error> {
         let (project, key) = project_key(ctx)?;
+        if self.running.get(&key).is_some_and(|run| run.cancelled)
+            && let Some(run) = self.running.remove(&key)
+        {
+            host::cancel_schedule(&run.stream_timer);
+            host::cancel_schedule(&run.cancel_timer);
+        }
         if self.running.contains_key(&key) {
             return Err("正在生成，请等待完成或先取消".into());
         }
@@ -229,15 +321,27 @@ impl GitCommitTool {
                 &key,
                 "变更和配置未变化，已复用上次结果；需要新结果可点击重新生成",
             );
+            generation_status("已复用结果", "提交消息已准备好", false);
             return Ok(());
         }
+        generation_status("正在连接…", "正在连接生成服务；点击取消", true);
         let task = host::begin_task("Git Commit Auto：生成提交信息", true);
         task.report(0, None, Some("正在连接生成服务"));
         let transport = Transport::start(&state.backend, &config, &system, &user, &project)?;
+        self.generation_serial += 1;
+        let stream_timer = format!("gca-stream-{key}-{}", self.generation_serial);
+        let cancel_timer = format!("gca-cancel-{key}-{}", self.generation_serial);
         self.running.insert(
             key.clone(),
             Running {
                 fill,
+                expected_revision: draft.revision,
+                last_written: draft.message.clone(),
+                last_preview: String::new(),
+                streaming_blocked: false,
+                cancelled: false,
+                stream_timer: stream_timer.clone(),
+                cancel_timer,
                 transport,
                 draft,
                 config,
@@ -247,13 +351,14 @@ impl GitCommitTool {
                 task,
             },
         );
-        if let Err(e) = host::schedule(&key, 250) {
+        if let Err(e) = host::schedule(&stream_timer, STREAM_INTERVAL_MS) {
             if let Some(run) = self.running.remove(&key) {
                 run.transport.cancel();
             }
             return Err(e);
         }
-        self.status(&key, "正在生成，可点击取消；提交面板暂不写入部分结果");
+        self.status(&key, "正在接收模型输出，可点击取消");
+        generation_status("正在生成…", "按模型返回的数据实时更新；点击取消", true);
         Ok(())
     }
 
@@ -261,39 +366,86 @@ impl GitCommitTool {
         let Some(mut run) = self.running.remove(key) else {
             return Ok(());
         };
-        if run.task.is_cancelled() {
-            run.transport.cancel();
-            self.status(key, "已取消，提交草稿未修改");
-            return Ok(());
-        }
-        if run.started.elapsed() > Duration::from_secs(180) {
-            run.transport.cancel();
-            return Err("生成超时（180 秒），提交草稿未修改".into());
-        }
-        match run.transport.poll() {
-            Err(e) => {
+        match self.advance(key, &mut run) {
+            Ok(true) => {
                 run.transport.cancel();
-                Err(e)
-            }
-            Ok(None) => {
-                run.task.report(0, None, Some("正在生成提交信息"));
-                self.running.insert(key.into(), run);
-                if let Err(e) = host::schedule(key, 250) {
-                    if let Some(run) = self.running.remove(key) {
-                        run.transport.cancel();
-                    }
-                    return Err(e);
-                }
-                host::refresh_view(VIEW);
+                host::cancel_schedule(&run.cancel_timer);
                 Ok(())
             }
-            Ok(Some(body)) => {
+            Ok(false) => {
+                if let Err(error) = host::schedule(&run.stream_timer, STREAM_INTERVAL_MS) {
+                    run.transport.cancel();
+                    run.restore_draft();
+                    generation_status("生成失败", &error.to_string(), false);
+                    return Err(error);
+                }
+                self.running.insert(key.into(), run);
+                Ok(())
+            }
+            Err(error) => {
+                run.transport.cancel();
+                run.restore_draft();
+                generation_status("生成失败", &error.to_string(), false);
+                Err(error)
+            }
+        }
+    }
+
+    fn advance(&mut self, key: &str, run: &mut Running) -> Result<bool, Error> {
+        if run.cancelled || run.task.is_cancelled() {
+            run.restore_draft();
+            self.status(key, "已取消；请检查提交草稿，用户编辑保持不变");
+            generation_status("已取消", "已停止接收模型输出", false);
+            return Ok(true);
+        }
+        if run.started.elapsed() > Duration::from_secs(180) {
+            return Err("生成超时（180 秒），已停止输出".into());
+        }
+        match run.transport.poll()? {
+            None => {
+                let preview = run.transport.preview().to_owned();
+                if preview != run.last_preview {
+                    let message = domain::merge_tag(
+                        &preview,
+                        if merge_tag_enabled() {
+                            &run.state.selected
+                        } else {
+                            ""
+                        },
+                    );
+                    run.write_partial(&message)?;
+                    run.last_preview = preview;
+                    let label = if run.streaming_blocked {
+                        "生成中，已停止填入"
+                    } else {
+                        "正在生成…"
+                    };
+                    generation_status(label, "接收真实模型输出；点击取消", true);
+                    if let Some(epoch) = &self.ui_epoch {
+                        self.ui_serial += 1;
+                        let _ = host::post_view_message(
+                            VIEW,
+                            &serde_json::json!({
+                                "project":key, "epoch":epoch, "serial":self.ui_serial,
+                                "stream": { "body":run.last_preview, "preview":message }
+                            })
+                            .to_string(),
+                        );
+                    }
+                    run.task.report(0, None, Some("正在接收模型输出"));
+                }
+                Ok(false)
+            }
+            Some(body) => {
                 run.state.body = clean_message(&body)?;
                 run.state.changes_hash = changes_hash(&run.draft);
-                run.state.baseline_message = run.draft.message.clone();
+                run.state.baseline_message = run.last_written.clone();
                 run.state.preview_only = !run.fill;
-                run.state.request_hash = run.request;
-                // Persist a recoverable preview first. A failed save must not claim success.
+                run.state.request_hash = if run.fill {
+                    String::new()
+                } else {
+                    run.request.clone()
+                };
                 save(key, &run.state)?;
                 if !run.fill {
                     if run.config.auto_copy {
@@ -307,44 +459,81 @@ impl GitCommitTool {
                         ))?;
                     }
                     self.status(key, "生成完成");
-                    return Ok(());
+                    generation_status("生成完成", "预览已更新", false);
+                    return Ok(true);
                 }
-                // The original revision catches edits even if the user later restores the old text.
                 let current = current_draft()?;
-                if current.revision != run.draft.revision
+                if run.streaming_blocked
+                    || current.revision != run.expected_revision
                     || changes_hash(&current) != run.state.changes_hash
                 {
+                    run.restore_draft();
                     self.status(
                         key,
-                        "生成完成，期间草稿已变化，未覆盖；结果已保留，可复制预览",
+                        "生成完成，草稿或勾选变更已变化，已停止覆盖；结果保留在预览中",
                     );
+                    generation_status("结果已保留", "草稿发生变化，未覆盖用户编辑", false);
                     host::notify(
                         NotificationLevel::Warning,
                         "Git Commit Auto",
                         "草稿已变化，生成结果保留在插件面板中，未覆盖提交消息",
                     );
-                    return Ok(());
+                    return Ok(true);
                 }
-                apply_saved(&mut run.state)?;
-                save(key, &run.state)?;
+                let message = domain::merge_tag(
+                    &run.state.body,
+                    if merge_tag_enabled() {
+                        &run.state.selected
+                    } else {
+                        ""
+                    },
+                );
+                // The final compare-and-set retains revision protection through the last byte.
+                run.write_partial(&message)?;
+                if run.streaming_blocked {
+                    generation_status("结果已保留", "草稿发生变化，未覆盖用户编辑", false);
+                    self.status(key, "生成完成，未覆盖用户编辑；结果保留在预览中");
+                    return Ok(true);
+                }
+                run.state.baseline_message = message;
+                run.state.request_hash = run.request.clone();
+                if save(key, &run.state).is_err() {
+                    self.status(key, "提交信息已填入，但状态保存失败；请检查存储后重试");
+                    generation_status(
+                        "已填入，保存失败",
+                        "提交消息保留，插件结果状态未保存",
+                        false,
+                    );
+                    return Ok(true);
+                }
                 run.task.report(1, Some(1), Some("已填入提交信息"));
-                if run.config.auto_copy {
-                    host::copy_to_clipboard(&run.state.baseline_message)?;
+                if run.config.auto_copy
+                    && host::copy_to_clipboard(&run.state.baseline_message).is_err()
+                {
+                    self.status(key, "提交信息已填入，但复制到剪贴板失败");
+                    generation_status("已填入，复制失败", "提交消息保留，请手动复制", false);
+                    return Ok(true);
                 }
-                self.status(key, "已生成并填入提交信息，请在 Commit 面板检查后提交");
-                Ok(())
+                self.status(key, "已生成并填入提交信息");
+                generation_status("已完成", "已填入提交信息", false);
+                Ok(true)
             }
         }
     }
 
     fn cancel(&mut self, key: &str) {
-        if let Some(run) = self.running.remove(key) {
+        if let Some(run) = self.running.get_mut(key) {
+            run.cancelled = true;
             run.transport.cancel();
+            // The original timer owns the invoking window; this command may come from another window.
+            if host::schedule(&run.cancel_timer, 500).is_err() {
+                self.running.remove(key);
+            }
         }
-        host::cancel_schedule(key);
         host::cancel_schedule(&format!("auto-{key}"));
         self.auto_pending.remove(key);
-        self.status(key, "已取消，提交草稿未修改");
+        self.status(key, "已取消；请检查提交草稿，用户编辑保持不变");
+        generation_status("已取消", "已停止接收模型输出", false);
     }
 
     fn tags(&mut self, ctx: &Invocation, action: &str) -> Result<(), Error> {
@@ -487,8 +676,63 @@ impl Plugin for GitCommitTool {
         &mut self,
         id: &str,
         ctx: &Invocation,
-        _arg: Option<&str>,
+        arg: Option<&str>,
     ) -> Result<Option<String>, Error> {
+        if id == "test-connection" && arg.is_some() {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Draft {
+                request_id: String,
+                backend: String,
+                model: String,
+                endpoint: String,
+                secret: String,
+                candidate_key: Option<String>,
+            }
+            let raw = arg.filter(|s| s.len() <= 16384).ok_or("校验参数无效")?;
+            let draft: Draft =
+                serde_json::from_str(raw).map_err(|_| Error::Invalid("校验参数无效".into()))?;
+            if draft.request_id.is_empty()
+                || draft.request_id.len() > 64
+                || !["codex", "api"].contains(&draft.backend.as_str())
+                || draft.model.len() > 256
+                || draft.endpoint.len() > 2048
+            {
+                return Err("校验参数无效".into());
+            }
+            if draft.backend == "api"
+                && !(matches!(
+                    draft.secret.as_str(),
+                    "api-openai" | "api-deepseek" | "api-qwen" | "api-custom"
+                ) || draft.secret.strip_prefix("api-profile-").is_some_and(|s| {
+                    !s.is_empty()
+                        && s.len() <= 64
+                        && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                }))
+            {
+                return Err("密钥名称无效".into());
+            }
+            let config = Config {
+                language: "en".into(),
+                model: draft.model,
+                endpoint: if draft.backend == "api" {
+                    preferences::complete_endpoint(&draft.endpoint)?
+                } else {
+                    String::new()
+                },
+                prompt: String::new(),
+                auto_copy: false,
+                secret: draft.secret,
+            };
+            self.start_settings_test(
+                ctx,
+                &draft.backend,
+                &config,
+                draft.candidate_key.as_deref(),
+                Some(draft.request_id),
+            )?;
+            return Ok(None);
+        }
         if id == "settings-state" {
             let key = project_key(ctx).ok().map(|(_, key)| key);
             let profiles = preferences::named_profiles()?;
@@ -504,8 +748,12 @@ impl Plugin for GitCommitTool {
                 .as_ref()
                 .is_some_and(|k| self.settings_tests.contains_key(k));
             let status = key.as_ref().and_then(|k| self.settings_statuses.get(k));
+            let result = key
+                .as_ref()
+                .and_then(|k| self.settings_results.get(k))
+                .map(|(id, success)| serde_json::json!({"requestId": id, "success": success}));
             return Ok(Some(
-                serde_json::json!({"busy":busy, "status":status, "secrets":secrets}).to_string(),
+                serde_json::json!({"busy":busy, "status":status, "secrets":secrets, "result":result}).to_string(),
             ));
         }
         self.action(id, ctx)?;
@@ -516,19 +764,45 @@ impl Plugin for GitCommitTool {
             match event {
                 Event::ProjectClosed(root) => {
                     let key = format!("project-{}", hash(root));
-                    self.cancel(&key);
+                    // The window has already closed; stop I/O without issuing draft writes to another window.
+                    if let Some(run) = self.running.remove(&key) {
+                        run.transport.cancel();
+                        host::cancel_schedule(&run.stream_timer);
+                        host::cancel_schedule(&run.cancel_timer);
+                    }
+                    host::cancel_schedule(&format!("auto-{key}"));
+                    self.auto_pending.remove(&key);
                     self.statuses.remove(&key);
                     self.auto_attempts.remove(&key);
                     self.panel_attempts.remove(&key);
                     self.cancel_settings_test(&key);
                     self.settings_statuses.remove(&key);
+                    self.settings_results.remove(&key);
+                }
+                Event::Timer(id) if id.starts_with("gca-cancel-") => {
+                    if let Some(key) = self.running.iter().find_map(|(key, run)| {
+                        (run.cancelled && run.cancel_timer == *id).then(|| key.clone())
+                    }) {
+                        // Closing only one of several project windows drops its timer without ProjectClosed.
+                        if let Some(run) = self.running.remove(&key) {
+                            host::cancel_schedule(&run.stream_timer);
+                        }
+                        self.status(&key, "已取消；原窗口未完成草稿恢复，请检查部分结果");
+                        generation_status("已取消", "已停止输出，请检查提交草稿", false);
+                    }
                 }
                 Event::Timer(id) if id.starts_with("settings-test-") => {
                     self.tick_settings_test(id.trim_start_matches("settings-test-"));
                 }
-                Event::Timer(id) if id.starts_with("project-") => {
-                    if let Err(e) = self.tick(id) {
-                        self.status(id, e.to_string());
+                Event::Timer(id) if id.starts_with("gca-stream-project-") => {
+                    let key = self
+                        .running
+                        .iter()
+                        .find_map(|(key, run)| (run.stream_timer == *id).then(|| key.clone()));
+                    if let Some(key) = key
+                        && let Err(e) = self.tick(&key)
+                    {
+                        self.status(&key, e.to_string());
                         host::notify(
                             NotificationLevel::Warning,
                             "Git Commit Auto",

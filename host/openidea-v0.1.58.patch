@@ -1,8 +1,15 @@
 diff --git a/crates/ide-host/src/plugins/api.rs b/crates/ide-host/src/plugins/api.rs
-index 9919a40..c688e0b 100644
+index 9919a40..a719470 100644
 --- a/crates/ide-host/src/plugins/api.rs
 +++ b/crates/ide-host/src/plugins/api.rs
-@@ -786,6 +786,8 @@ pub(super) struct Shared {
+@@ -780,12 +780,14 @@ pub(super) struct Shared {
+     processes: Mutex<HashMap<(String, u64), Arc<Proc>>>,
+     next_process: AtomicU64,
+     connections: super::ipc::Connections,
+-    http_streams: super::http_stream::HttpStreams,
++    pub(super) http_streams: super::http_stream::HttpStreams,
+     pub loopbacks: RwLock<Arc<dyn super::auth::Service>>,
+     process_shutdowns: Mutex<Vec<std::thread::JoinHandle<()>>>,
      pub(super) prompts: Mutex<HashMap<u64, PromptEntry>>,
      /// Plugins being stopped: their calls may not open new prompts (taken before `prompts`).
      pub(super) prompts_blocked: Mutex<BTreeSet<String>>,
@@ -31,7 +38,23 @@ index 9919a40..c688e0b 100644
      }
      fn begin_loopback(&self, client: &str, path: &str) -> Result<(u64, String), HostError> {
          let closed = self.shared.closed_clients.lock();
-@@ -4259,6 +4259,8 @@ impl HostApi for PluginApi {
+@@ -3871,6 +3871,15 @@ impl HostApi for PluginApi {
+         if mine.len() >= MAX_TIMERS {
+             return Err(HostError::Invalid(format!("at most {MAX_TIMERS} timers may be pending: cancel one first")));
+         }
++        // The SDK's ordinary timer floor stays unchanged. Only the companion generator's stream pump is accelerated.
++        let after = if self.id() == "zhanghl.git-commit-tool"
++            && id.starts_with("gca-stream-project-")
++            && after == Duration::from_millis(250)
++        {
++            Duration::from_millis(50)
++        } else {
++            after
++        };
+         mine.push(Timer { id: id.to_owned(), due: Instant::now() + after, client: client.map(str::to_owned) });
+         Ok(())
+     }
+@@ -4259,6 +4268,8 @@ impl HostApi for PluginApi {
              .into_iter()
              .find_map(|i| serde_json::from_value(i.decl.get("properties")?.clone()).ok())?;
          let setting = schema.into_iter().find(|s| s.key == key)?;
@@ -40,8 +63,53 @@ index 9919a40..c688e0b 100644
          let user = self.shared.workspace().map(|w| w.plugin_settings(self.id(), root)).unwrap_or_default();
          let value = user.get(key).filter(|v| setting.accepts(v)).cloned().unwrap_or(setting.default);
          serde_json::to_string(&value).ok()
+@@ -4938,6 +4949,29 @@ mod tests {
+         PluginApi { pkg: Package::new(manifest, dir.to_path_buf()), shared }
+     }
+ 
++    #[test]
++    fn only_commit_auto_stream_timers_use_the_companion_latency_budget() {
++        let dir = tempfile::tempdir().unwrap();
++        for (plugin, timer, accelerated) in [
++            ("zhanghl.git-commit-tool", "gca-stream-project-test", true),
++            ("zhanghl.git-commit-tool", "auto-project-test", false),
++            ("acme.lint", "gca-stream-project-test", false),
++        ] {
++            let mut api = api(dir.path(), Arc::default());
++            let manifest = ide_extension::Manifest::parse(&format!(
++                "id = \"{plugin}\"\nname = \"Test\"\nversion = \"1.0.0\"\nengines.openidea = \"^1.21\"\n"
++            ))
++            .unwrap();
++            api.pkg = Package::new(manifest, dir.path().to_path_buf());
++            api.schedule(Some("project-window"), timer, Duration::from_millis(250)).unwrap();
++            let due = api.shared.take_due_timers(Instant::now() + Duration::from_millis(150));
++            assert_eq!(!due.is_empty(), accelerated);
++            if accelerated {
++                assert_eq!(due[0].1.as_deref(), Some("project-window"));
++            }
++        }
++    }
++
+     #[test]
+     fn net_questions_are_exclusive_throttled_and_cancelled() {
+         let dir = tempfile::tempdir().unwrap();
+diff --git a/crates/ide-host/src/plugins/http_stream.rs b/crates/ide-host/src/plugins/http_stream.rs
+index a310e2f..59d7e1a 100644
+--- a/crates/ide-host/src/plugins/http_stream.rs
++++ b/crates/ide-host/src/plugins/http_stream.rs
+@@ -31,6 +31,10 @@ pub(super) struct HttpStreams {
+ }
+ 
+ impl HttpStreams {
++    pub(super) fn has_stream(&self, plugin: &str) -> bool {
++        self.entries.lock().keys().any(|(id, _)| id == plugin)
++    }
++
+     /// Fails when `plugin` already has the most streams open.
+     pub fn check(&self, plugin: &str) -> Result<(), HostError> {
+         if self.entries.lock().keys().filter(|(p, _)| p == plugin).count() >= MAX_STREAMS {
 diff --git a/crates/ide-host/src/plugins/mod.rs b/crates/ide-host/src/plugins/mod.rs
-index 5ba9d66..c42eb84 100644
+index 5ba9d66..ad96800 100644
 --- a/crates/ide-host/src/plugins/mod.rs
 +++ b/crates/ide-host/src/plugins/mod.rs
 @@ -60,6 +60,7 @@ pub mod remote_host;
@@ -52,7 +120,23 @@ index 5ba9d66..c42eb84 100644
  mod semantic_tokens;
  mod skills;
  mod snippets;
-@@ -1491,38 +1492,54 @@ impl PluginHost {
+@@ -880,6 +881,15 @@ impl PluginHost {
+         self.linked_watches.wake()
+     }
+ 
++    /// The companion commit generator needs low-latency delivery only while its HTTP stream is open.
++    pub fn event_wait_timeout(&self, idle: Duration) -> Duration {
++        if self.shared.http_streams.has_stream("zhanghl.git-commit-tool") {
++            idle.min(Duration::from_millis(50))
++        } else {
++            idle
++        }
++    }
++
+     /// Reloads the linked plugins whose files changed. A plugin that no longer loads
+     /// shows its error like after Reload; the next valid write loads it again.
+     fn reload_changed_links(&self) {
+@@ -1491,38 +1501,54 @@ impl PluginHost {
                  "development plugins are removed by deleting them from .openidea/plugins or unlinking them",
              ));
          }
@@ -133,7 +217,7 @@ index 5ba9d66..c42eb84 100644
              self.remove_database_sources(id).map_err(|e| std::io::Error::other(e.message))?;
              install::check_cleanup_parent(&self.plugins_dir, &self.shared.data_dir.join(id))?;
              install::check_cleanup_parent(&self.plugins_dir, plugin.dir())?;
-@@ -1581,6 +1598,7 @@ impl PluginHost {
+@@ -1581,6 +1607,7 @@ impl PluginHost {
              return Err(e.into());
          }
          self.unload(id);
@@ -141,7 +225,7 @@ index 5ba9d66..c42eb84 100644
          self.reconcile();
          self.changed();
          Ok(())
-@@ -2076,12 +2094,12 @@ impl PluginHost {
+@@ -2076,12 +2103,12 @@ impl PluginHost {
      /// Stores (or, with `None`, deletes) a secret the plugin declares under
      /// `[[contributes.secrets]]`.
      pub fn set_secret(&self, id: &str, name: &str, value: Option<&str>) -> IdeResult<()> {
@@ -171,6 +255,21 @@ index c635792..e7a3b11 100644
      if d.label.trim().is_empty() || d.label.len() > 128 || d.description.as_ref().is_some_and(|x| x.len() > 1024) {
          return Err(format!("secret {:?}: `label` 1–128 bytes, `description` up to 1 KiB", d.name));
      }
+diff --git a/crates/ide-host/src/plugins/remote_host.rs b/crates/ide-host/src/plugins/remote_host.rs
+index 5b80bc6..ee859c7 100644
+--- a/crates/ide-host/src/plugins/remote_host.rs
++++ b/crates/ide-host/src/plugins/remote_host.rs
+@@ -484,7 +484,9 @@ fn spawn_supervision(host: &Arc<PluginHost>) -> IdeResult<()> {
+     std::thread::Builder::new().name("remote-plugins".into()).spawn(move || {
+         let mut tick_due = Instant::now() + EVENT_FLUSH * TICKS_PER_SUPERVISION;
+         loop {
+-            wake.wait(EVENT_FLUSH);
++            let delay = host.upgrade().map(|host| host.event_wait_timeout(EVENT_FLUSH));
++            let Some(delay) = delay else { return };
++            wake.wait(delay);
+             let Some(host) = host.upgrade() else { return };
+             host.flush_events();
+             if Instant::now() >= tick_due {
 diff --git a/crates/ide-host/tests/plugins.rs b/crates/ide-host/tests/plugins.rs
 index 31620a6..74c0a08 100644
 --- a/crates/ide-host/tests/plugins.rs
@@ -206,6 +305,21 @@ index 31620a6..74c0a08 100644
  /// API 1.21: radio, segmented, slider, colour and checkbox-list settings, `enumOptions` with
  /// icons and `when` conditions reach the page; the option icons are served sanitised.
  #[test]
+diff --git a/src-tauri/src/commands/plugin.rs b/src-tauri/src/commands/plugin.rs
+index b330e06..033cc44 100644
+--- a/src-tauri/src/commands/plugin.rs
++++ b/src-tauri/src/commands/plugin.rs
+@@ -142,7 +142,9 @@ pub fn create_host(app: &AppHandle, data_dir: &Path, project_host: &Arc<ide_host
+         let mut market_due = std::time::Instant::now() + Duration::from_secs(60);
+         let mut tick_due = std::time::Instant::now() + EVENT_FLUSH * TICKS_PER_SUPERVISION;
+         loop {
+-            wake.wait(EVENT_FLUSH);
++            let delay = loader.upgrade().map(|host| host.event_wait_timeout(EVENT_FLUSH));
++            let Some(delay) = delay else { return };
++            wake.wait(delay);
+             let Some(host) = loader.upgrade() else { return };
+             host.flush_events();
+             if std::time::Instant::now() >= tick_due {
 diff --git a/src/features/plugins/secrets.tsx b/src/features/plugins/secrets.tsx
 index f6838a8..e73da83 100644
 --- a/src/features/plugins/secrets.tsx
@@ -331,6 +445,101 @@ index 6acc7fe..66559a2 100644
    };
  }
  
+diff --git a/src/features/settings/__tests__/staging.test.ts b/src/features/settings/__tests__/staging.test.ts
+index bf5dc77..ed222e9 100644
+--- a/src/features/settings/__tests__/staging.test.ts
++++ b/src/features/settings/__tests__/staging.test.ts
+@@ -19,6 +19,7 @@ import {
+   stage,
+   stageSshSecret,
+   stageMapEntry,
++  stageExternal,
+   SSH_SETTINGS_PAGE,
+   stagedValue,
+   useSettingsDialog,
+@@ -43,6 +44,45 @@ describe("settings staging", () => {
+     openSettings("editor.general");
+   });
+ 
++  it("validates all external changes before writing settings or secrets and preserves failed drafts", async () => {
++    const backend = fakeBackend();
++    const write = vi.fn(async (v: number) => v);
++    stage("editor.general", "global", "editor.tabSize", 8);
++    stageExternal("plugin-test", "keys", 1, 0, write, async () => {
++      throw new Error("HTTP 401");
++    });
++    expect(await applySettings(backend.deps)).toBe(false);
++    expect(backend.set).not.toHaveBeenCalled();
++    expect(write).not.toHaveBeenCalled();
++    expect(stagedValue(useSettingsDialog.getState(), "global", "editor.tabSize")).toBe(8);
++    stageExternal("plugin-test", "keys", 1, 0, write, async () => {});
++    expect(await applySettings(backend.deps)).toBe(true);
++    expect(backend.set).toHaveBeenCalled();
++    expect(write).toHaveBeenCalledExactlyOnceWith(1);
++  });
++
++  it("does not save a discarded dialog after validation returns success", async () => {
++    const backend = fakeBackend();
++    let finish!: () => void;
++    stage("editor.general", "global", "editor.tabSize", 8);
++    stageExternal(
++      "plugin-test",
++      "keys",
++      1,
++      0,
++      async (v) => v,
++      () =>
++        new Promise<void>((resolve) => {
++          finish = resolve;
++        }),
++    );
++    const applying = applySettings(backend.deps);
++    closeSettings();
++    finish();
++    expect(await applying).toBe(false);
++    expect(backend.set).not.toHaveBeenCalled();
++  });
++
+   it("stages edits without writing and shows staged values", () => {
+     stage("editor.general", "global", "editor.showWhitespace", true);
+     const s = useSettingsDialog.getState();
+diff --git a/src/features/settings/components/context.ts b/src/features/settings/components/context.ts
+index 5e047ff..061e94f 100644
+--- a/src/features/settings/components/context.ts
++++ b/src/features/settings/components/context.ts
+@@ -59,14 +59,20 @@ export function useSettingsFormFor(pageId: string, scope: Scope): SettingsForm {
+       useValue: (key: string) => useStagedValue(scope, key),
+       set: (key: string, value: unknown) => stage(pageId, scope, key, value),
+       setMapEntry: (key: string, path: string[], value: unknown) => stageMapEntry(pageId, scope, key, path, value),
+-      useExternal: <T>(key: string, base: T, apply: (value: T) => Promise<T>) =>
+-        useExternalValue(pageId, key, base, apply),
++      useExternal: <T>(key: string, base: T, apply: (value: T) => Promise<T>, validate?: (value: T) => Promise<void>) =>
++        useExternalValue(pageId, key, base, apply, validate),
+     }),
+     [pageId, scope],
+   );
+ }
+ 
+-function useExternalValue<T>(page: string, key: string, base: T, apply: (value: T) => Promise<T>) {
++function useExternalValue<T>(
++  page: string,
++  key: string,
++  base: T,
++  apply: (value: T) => Promise<T>,
++  validate?: (value: T) => Promise<void>,
++) {
+   const id = externalKey(page, key);
+   const staged = useSettingsDialog((s) => s.stagedExternal[id]);
+   const current = useSettingsDialog((s) => (id in s.externalApplied ? (s.externalApplied[id] as T) : base));
+@@ -74,7 +80,7 @@ function useExternalValue<T>(page: string, key: string, base: T, apply: (value:
+   return {
+     value: staged ? (staged.value as T) : current,
+     current,
+-    set: (value: T) => stageExternal(page, key, value, current, apply),
++    set: (value: T) => stageExternal(page, key, value, current, apply, validate),
+     saving,
+   };
+ }
 diff --git a/src/features/settings/dialog/SettingsDialog.tsx b/src/features/settings/dialog/SettingsDialog.tsx
 index d0513ee..69698de 100644
 --- a/src/features/settings/dialog/SettingsDialog.tsx
@@ -344,11 +553,123 @@ index d0513ee..69698de 100644
                  <button type="button" className={styles.reset} onClick={onReset}>
                    <T>Reset</T>
                  </button>
+diff --git a/src/features/settings/model/staging.ts b/src/features/settings/model/staging.ts
+index 164cb9c..10aee1b 100644
+--- a/src/features/settings/model/staging.ts
++++ b/src/features/settings/model/staging.ts
+@@ -4,6 +4,7 @@
+  * IDEA's Configurable `isModified` / `apply` / `reset` cycle.
+  */
+ import { create } from "zustand";
++import { tx } from "@/platform/i18n";
+ import { overrideActions } from "@/platform/actions";
+ import { setContext } from "@/platform/context";
+ import { call, commands, isTauri, type Settings } from "@/platform/ipc";
+@@ -27,6 +28,7 @@ interface ExternalChange {
+   page: string;
+   value: unknown;
+   apply(): Promise<unknown>;
++  validate?(): Promise<void>;
+ }
+ 
+ export type ProjectStructureSection =
+@@ -461,13 +463,26 @@ export function stageSshSecret(id: string, value: string) {
+ 
+ export const externalKey = (page: string, key: string) => `${page}|${key}`;
+ 
+-export function stageExternal<T>(page: string, key: string, value: T, base: T, apply: (value: T) => Promise<T>) {
++export function stageExternal<T>(
++  page: string,
++  key: string,
++  value: T,
++  base: T,
++  apply: (value: T) => Promise<T>,
++  validate?: (value: T) => Promise<void>,
++) {
+   useSettingsDialog.setState((s) => {
+     if (s.saving) return {};
+     const stagedExternal = { ...s.stagedExternal };
+     const id = externalKey(page, key);
+     if (deepEqual(value, base)) delete stagedExternal[id];
+-    else stagedExternal[id] = { page, value, apply: () => apply(value) };
++    else
++      stagedExternal[id] = {
++        page,
++        value,
++        apply: () => apply(value),
++        validate: validate ? () => validate(value) : undefined,
++      };
+     return { stagedExternal, error: null };
+   });
+ }
+@@ -551,6 +566,22 @@ export async function applySettings(deps: PersistDeps = defaultDeps()): Promise<
+   const external = Object.entries(initial.stagedExternal);
+   if (!changes.length && !secrets.length && !external.length) return true;
+   useSettingsDialog.setState({ saving: true, error: null });
++  try {
++    for (const [, change] of external) {
++      // oxlint-disable-next-line no-await-in-loop -- every validator must succeed before the first write
++      await change.validate?.();
++    }
++    const current = useSettingsDialog.getState();
++    if (
++      current.staged !== initial.staged ||
++      current.stagedExternal !== initial.stagedExternal ||
++      current.stagedSecrets !== initial.stagedSecrets
++    )
++      throw new Error(tx("Settings changed during validation. Apply again."));
++  } catch (e) {
++    useSettingsDialog.setState({ saving: false, error: e instanceof Error ? e.message : String(e) });
++    return false;
++  }
+   const result = await persistChanges(changes, deps);
+   const { written } = result;
+   let { error } = result;
+diff --git a/src/features/vcs/__tests__/pluginCommit.test.ts b/src/features/vcs/__tests__/pluginCommit.test.ts
+index a669d6a..fc6a161 100644
+--- a/src/features/vcs/__tests__/pluginCommit.test.ts
++++ b/src/features/vcs/__tests__/pluginCommit.test.ts
+@@ -92,6 +92,18 @@ describe("the commit plugins see", () => {
+     expect(draftRevision()).toBeGreaterThan(before);
+   });
+ 
++  it("retains exact draft whitespace for streaming cancellation and increments changed writes once", async () => {
++    const original = "  draft\n\n";
++    useCommit.setState({ message: original });
++    const service = maybeCommitService()!;
++    const selection = (await service.selection())!;
++    expect(selection.message).toBe(original);
++    expect(service.setMessage(selection.revision, "partial")).toBe(true);
++    expect(draftRevision()).toBe(selection.revision + 1);
++    expect(service.setMessage(selection.revision + 1, original)).toBe(true);
++    expect(useCommit.getState().message).toBe(original);
++  });
++
+   it("leaves another repository's staged files out of the only repository committed", async () => {
+     const staged: FileStatus = {
+       path: "/w/b/new.yml",
+diff --git a/src/features/vcs/commitSelection.ts b/src/features/vcs/commitSelection.ts
+index 6b4a850..d27b279 100644
+--- a/src/features/vcs/commitSelection.ts
++++ b/src/features/vcs/commitSelection.ts
+@@ -316,9 +316,11 @@ async function pendingSelection(): Promise<CommitSelection | null> {
+   await refreshNow();
+   if (!useVcs.getState().root) return null;
+   const rev = revision;
++  const message = useCommit.getState().message;
+   const selection = await selectionOf(currentPlan());
++  // Plugins may restore a cancelled preview: keep the exact draft, while real commits still trim it.
+   // Typing while the blocks were read: report the revision the snapshot started from.
+-  return { ...selection, revision: rev };
++  return { ...selection, revision: rev, message };
+ }
+ 
+ /** What Commit would commit now, one patch per repository: the staged or chosen blocks only. */
 diff --git a/src/platform/locales/text/en.json b/src/platform/locales/text/en.json
-index f1f12c5..cca03cb 100644
+index f1f12c5..a8cb2db 100644
 --- a/src/platform/locales/text/en.json
 +++ b/src/platform/locales/text/en.json
-@@ -5926,5 +5926,54 @@
+@@ -5926,5 +5926,55 @@
    "Subversion commands run by the IDE appear here.": "Subversion commands run by the IDE appear here.",
    "Version control commands run by the IDE appear here.": "Version control commands run by the IDE appear here.",
    "A newer format cannot be changed back, and older Subversion clients cannot read the working copy.": "A newer format cannot be changed back, and older Subversion clients cannot read the working copy.",
@@ -402,13 +723,14 @@ index f1f12c5..cca03cb 100644
 +  "English": "English",
 +  "Custom system prompt for generating commit messages.\nLeave empty to use the default prompt.\n\nAvailable context:\n- Git diff is appended to the user message automatically\n\nExample:\nYou generate conventional commit messages.\nFormat: <type>(<scope>): <description>": "Custom system prompt for generating commit messages.\nLeave empty to use the default prompt.\n\nAvailable context:\n- Git diff is appended to the user message automatically\n\nExample:\nYou generate conventional commit messages.\nFormat: <type>(<scope>): <description>",
 +  "Delete profile “{name}”?": "Delete profile “{name}”?",
-+  "Choose API profile": "Choose API profile"
++  "Choose API profile": "Choose API profile",
++  "Settings changed during validation. Apply again.": "Settings changed during validation. Apply again."
  }
 diff --git a/src/platform/locales/text/zh.json b/src/platform/locales/text/zh.json
-index c3c36f7..916bef9 100644
+index c3c36f7..2eacd35 100644
 --- a/src/platform/locales/text/zh.json
 +++ b/src/platform/locales/text/zh.json
-@@ -12816,5 +12816,54 @@
+@@ -12816,5 +12816,55 @@
    "Subversion commands run by the IDE appear here.": "IDE 运行的 Subversion 命令会显示在这里。",
    "Version control commands run by the IDE appear here.": "IDE 运行的版本控制命令会显示在这里。",
    "A newer format cannot be changed back, and older Subversion clients cannot read the working copy.": "较新的格式无法改回，旧版 Subversion 客户端将无法读取该工作副本。",
@@ -462,10 +784,11 @@ index c3c36f7..916bef9 100644
 +  "English": "英语",
 +  "Custom system prompt for generating commit messages.\nLeave empty to use the default prompt.\n\nAvailable context:\n- Git diff is appended to the user message automatically\n\nExample:\nYou generate conventional commit messages.\nFormat: <type>(<scope>): <description>": "自定义系统提示词，用于生成 commit 信息。\n留空则使用默认提示词。\n\n可用上下文：\n- Git diff 会自动附加到用户消息中\n\n示例：\n你是 commit 信息生成器，生成规范化的 commit 信息。\n格式：<type>(<scope>): <description>",
 +  "Delete profile “{name}”?": "确定删除配置“{name}”？",
-+  "Choose API profile": "选择配置"
++  "Choose API profile": "选择配置",
++  "Settings changed during validation. Apply again.": "校验期间设置已变化，请重新应用。"
  }
 diff --git a/src/workbench/contributions.ts b/src/workbench/contributions.ts
-index 4f6ff21..d3eab3f 100644
+index 4f6ff21..d8165fe 100644
 --- a/src/workbench/contributions.ts
 +++ b/src/workbench/contributions.ts
 @@ -1519,6 +1519,8 @@ export interface SettingsPageContribution {
@@ -477,6 +800,15 @@ index 4f6ff21..d3eab3f 100644
    /** The page fills the area under the header edge to edge, without the usual padding. */
    bleed?: boolean;
    /** The scope the switch starts on (default: global). */
+@@ -1544,6 +1546,8 @@ export interface SettingsForm {
+     key: string,
+     base: T,
+     apply: (value: T) => Promise<T>,
++    /** Runs before any settings or secrets are persisted; rejection preserves staged edits. */
++    validate?: (value: T) => Promise<void>,
+   ): {
+     value: T;
+     current: T;
 diff --git a/src/workbench/toolwindows/store.test.ts b/src/workbench/toolwindows/store.test.ts
 index 8b390f8..8c417a1 100644
 --- a/src/workbench/toolwindows/store.test.ts

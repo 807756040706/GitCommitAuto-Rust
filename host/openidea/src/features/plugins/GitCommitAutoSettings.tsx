@@ -14,13 +14,21 @@ import {
   type AutoSettings,
 } from "./gitCommitAutoModel";
 import styles from "./GitCommitAutoSettings.module.css";
-const emptySecrets: Record<string, string | null> = {};
+interface PendingApi {
+  profiles: ApiProfile[];
+  verifyIds: string[];
+  selected: string | null;
+  codexModel: string | null;
+  keys: Record<string, string | null>;
+}
+
 const promptHint =
   "Custom system prompt for generating commit messages.\nLeave empty to use the default prompt.\n\nAvailable context:\n- Git diff is appended to the user message automatically\n\nExample:\nYou generate conventional commit messages.\nFormat: <type>(<scope>): <description>";
 interface TestState {
   busy: boolean;
   status?: string;
   secrets: Record<string, boolean>;
+  result?: { requestId: string; success: boolean };
 }
 
 /** Native Settings page for this plugin; edits participate in the host's Apply/Cancel transaction. */
@@ -46,6 +54,8 @@ export function GitCommitAutoSettings() {
   const [error, setError] = useState("");
   const alive = useRef(true);
   const requests = useRef(0);
+  const validation = useRef<AbortController | null>(null);
+  const validationError = useRef("");
   const set = (key: string, value: unknown) => form.setMapEntry("plugins", [id, key], value);
   const refresh = useCallback(async () => {
     const request = ++requests.current;
@@ -66,7 +76,7 @@ export function GitCommitAutoSettings() {
     };
   }, [refresh]);
   useEffect(() => {
-    if (!test.busy) return;
+    if (!test.busy || validation.current) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -83,22 +93,129 @@ export function GitCommitAutoSettings() {
       clearTimeout(timer);
     };
   }, [test.busy, refresh, tx]);
-  const secrets = form.useExternal("git-commit-auto-keys", emptySecrets, async (pending) => {
-    validateProfiles(profiles);
-    for (const [name, value] of Object.entries(pending)) {
-      // oxlint-disable-next-line no-await-in-loop -- stop on the first secure-store failure; retain pending inputs for retry
-      await pluginsBackend().setSecret(id, name, value);
-    }
-    await currentRefresh.current().catch(() => {});
-    return emptySecrets;
-  });
+  const pendingApi = form.useExternal<PendingApi | null>(
+    "git-commit-auto-keys",
+    null,
+    async (pending) => {
+      for (const [name, value] of Object.entries(pending?.keys ?? {})) {
+        // oxlint-disable-next-line no-await-in-loop -- stop on the first secure-store failure
+        await pluginsBackend().setSecret(id, name, value);
+      }
+      await currentRefresh.current().catch(() => {});
+      return null;
+    },
+    async (pending) => {
+      if (!pending) return;
+      validateProfiles(pending.profiles);
+      const controller = new AbortController();
+      validation.current = controller;
+      validationError.current = "";
+      requests.current++;
+      if (alive.current) setTest((state) => ({ ...state, busy: true, status: tx("Verifying…"), result: undefined }));
+      try {
+        const candidates = pending.profiles
+          .filter((p) => pending.verifyIds.includes(p.id) || p.id === pending.selected)
+          .map((p) => ({
+            backend: "api",
+            model: p.model,
+            endpoint: endpointOf(p.endpoint),
+            secret: p.secret,
+            candidateKey: pending.keys[p.secret] ?? null,
+          }));
+        if (pending.codexModel !== null)
+          candidates.push({
+            backend: "codex",
+            model: pending.codexModel,
+            endpoint: "",
+            secret: "",
+            candidateKey: null,
+          });
+        for (const candidate of candidates) {
+          if (candidate.backend === "api" && !candidate.model.trim())
+            throw new Error(tx("Enter a profile name, API address, API key and model name."));
+          if (candidate.backend === "api" && pending.keys[candidate.secret] === null)
+            throw new Error(tx("Enter an API key."));
+          const requestId = crypto.randomUUID();
+          // The candidate key is IPC-only and never becomes a setting or a stored plugin value.
+          // oxlint-disable-next-line no-await-in-loop -- validate each changed profile before any writes
+          await pluginsBackend().runCommand(
+            id,
+            "test-connection",
+            JSON.stringify({ ...candidate, requestId }),
+            null,
+            [],
+            form.scope,
+            undefined,
+            controller.signal,
+          );
+          const deadline = Date.now() + 65000;
+          while (true) {
+            if (controller.signal.aborted) throw new Error(tx("Connection verification failed."));
+            // oxlint-disable-next-line no-await-in-loop -- one status request at a time
+            const raw = await pluginsBackend().runCommand(
+              id,
+              "settings-state",
+              null,
+              null,
+              [],
+              form.scope,
+              undefined,
+              controller.signal,
+            );
+            const state = JSON.parse(raw ?? "null") as TestState | null;
+            if (alive.current && state) setTest(state);
+            if (state?.result?.requestId === requestId) {
+              if (!state.result.success) throw new Error(state.status || tx("Connection verification failed."));
+              break;
+            }
+            if (!state?.busy || Date.now() > deadline) throw new Error(tx("Connection verification failed."));
+            // oxlint-disable-next-line no-await-in-loop -- the plugin completes the streaming request on its timer
+            await new Promise((resolve) => setTimeout(resolve, 250));
+          }
+        }
+      } catch (e) {
+        validationError.current = e instanceof Error ? e.message : tx("Connection verification failed.");
+        if (alive.current) {
+          setError(validationError.current);
+          setTest((state) => ({ ...state, busy: false, status: "", result: undefined }));
+        }
+        throw e;
+      } finally {
+        if (validation.current === controller) validation.current = null;
+      }
+    },
+  );
+  const secrets = {
+    value: pendingApi.value?.keys ?? {},
+    saving: pendingApi.saving,
+    set: (keys: Record<string, string | null>) => stageValidation(profiles, profile?.id, null, keys),
+  };
+  const stageValidation = (
+    next: ApiProfile[],
+    verifyId?: string,
+    codexModel: string | null = null,
+    keys = secrets.value,
+    nextSelected: string | null = codex ? null : selected,
+  ) => {
+    pendingApi.set({
+      profiles: next,
+      verifyIds: [...new Set([...(pendingApi.value?.verifyIds ?? []), ...(verifyId ? [verifyId] : [])])].filter((key) =>
+        next.some((p) => p.id === key),
+      ),
+      selected: nextSelected,
+      codexModel: nextSelected === null ? (codexModel ?? String(settings.codexModel ?? "")) : null,
+      keys,
+    });
+  };
   const busy = working || secrets.saving || test.busy;
-  const saveProfiles = (next: ApiProfile[], nextSelected = selected) => {
+  const saveProfiles = (next: ApiProfile[], nextSelected = selected, verifySelection = true) => {
     validateProfiles(next);
     set("apiProfilesVersion", 1);
     set("apiProfiles", next);
     set("selectedApiProfile", nextSelected);
     set("configuration", "api");
+    const changed = next.find((p) => JSON.stringify(p) !== JSON.stringify(profiles.find((old) => old.id === p.id)));
+    stageValidation(next, changed?.id, null, secrets.value, verifySelection ? nextSelected : "");
   };
   const update = (patch: Partial<ApiProfile>) => {
     if (!profile) return;
@@ -132,12 +249,12 @@ export function GitCommitAutoSettings() {
     });
     if (answer.button !== "delete") return;
     const next = profiles.filter((p) => p.id !== profile.id);
-    saveProfiles(next, next[0]?.id ?? "");
+    saveProfiles(next, next[0]?.id ?? "", false);
     // Keep stored keys until uninstall so removing a profile remains recoverable.
     if (Object.hasOwn(secrets.value, profile.secret)) {
       const pending = { ...secrets.value };
       delete pending[profile.secret];
-      secrets.set(pending);
+      stageValidation(next, undefined, null, pending, "");
     }
     setNameDraft(null);
     setError("");
@@ -145,18 +262,13 @@ export function GitCommitAutoSettings() {
   const verify = async () => {
     setWorking(true);
     setError("");
+    validationError.current = "";
     try {
-      if (!codex) {
-        if (!profile || !profile.name.trim() || !profile.model.trim())
-          throw new Error(tx("Enter a profile name, API address, API key and model name."));
-        endpointOf(profile.endpoint);
-        if (secrets.value[profile.secret] === null || (!secrets.value[profile.secret] && !test.secrets[profile.secret]))
-          throw new Error(tx("Enter an API key."));
-        saveProfiles(profiles, profile.id);
-      }
-      if (!(await form.apply())) throw new Error(tx("Settings were not saved. Check the values and try again."));
-      await pluginsBackend().runCommand(id, "test-connection", null, null, [], form.scope);
-      await currentRefresh.current();
+      if (!codex && !profile) throw new Error(tx("Enter a profile name, API address, API key and model name."));
+      if (!codex) saveProfiles(profiles, profile!.id);
+      else stageValidation(profiles, undefined, String(settings.codexModel ?? ""), secrets.value, null);
+      if (!(await form.apply()) && !validationError.current)
+        throw new Error(tx("Settings were not saved. Check the values and try again."));
     } catch (e) {
       if (alive.current) setError(e instanceof Error ? e.message : tx("Connection verification failed."));
     } finally {
@@ -217,8 +329,10 @@ export function GitCommitAutoSettings() {
                     ...profiles.map((p) => ({ value: p.id, label: profileLabel(p), verbatim: true })),
                   ]}
                   onChange={(value) => {
-                    if (value === "codex") set("configuration", "codex");
-                    else saveProfiles(profiles, value);
+                    if (value === "codex") {
+                      set("configuration", "codex");
+                      stageValidation(profiles, undefined, String(settings.codexModel ?? ""), secrets.value, null);
+                    } else saveProfiles(profiles, value);
                     setNameDraft(null);
                     setError("");
                   }}
@@ -271,7 +385,12 @@ export function GitCommitAutoSettings() {
               aria-label={tx("Model name")}
               disabled={busy || (!codex && !profile)}
               value={codex ? String(settings.codexModel ?? "") : (profile?.model ?? "")}
-              onChange={(e) => (codex ? set("codexModel", e.target.value) : update({ model: e.target.value }))}
+              onChange={(e) => {
+                if (codex) {
+                  set("codexModel", e.target.value);
+                  stageValidation(profiles, undefined, e.target.value);
+                } else update({ model: e.target.value });
+              }}
             />
             <div className={styles.offset}>
               <span className={styles.status}>
@@ -288,15 +407,16 @@ export function GitCommitAutoSettings() {
               <Button size="small" disabled={busy} onClick={() => void verify()}>
                 {working ? tx("Verifying…") : tx("Verify and save")}
               </Button>
-              {test.busy && (
+              {(test.busy || (pendingApi.saving && validation.current)) && (
                 <Button
                   size="small"
-                  onClick={() =>
+                  onClick={() => {
+                    validation.current?.abort();
                     void pluginsBackend()
                       .runCommand(id, "cancel-connection-test", null, null, [], form.scope)
                       .then(() => currentRefresh.current())
-                      .catch(() => setError(tx("Could not cancel. Try again.")))
-                  }
+                      .catch(() => setError(tx("Could not cancel. Try again.")));
+                  }}
                 >
                   {tx("Cancel verification")}
                 </Button>

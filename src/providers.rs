@@ -23,6 +23,18 @@ impl Transport {
         user: &str,
         project: &host::Project,
     ) -> Result<Self, Error> {
+        Self::start_with_key(backend, config, system, user, project, None)
+    }
+
+    /// A candidate key is used only for this request; it never enters plugin storage.
+    pub fn start_with_key(
+        backend: &str,
+        config: &Config,
+        system: &str,
+        user: &str,
+        project: &host::Project,
+        candidate_key: Option<&str>,
+    ) -> Result<Self, Error> {
         if backend == "codex" {
             let child = host::start_stream(
                 &codex_command(&config.model),
@@ -48,19 +60,28 @@ impl Transport {
             } else {
                 config.secret.clone()
             };
-            if !host::secret_is_set(&secret) {
+            if candidate_key.is_none() && !host::secret_is_set(&secret) {
                 return Err("请在插件设置的 API 配置中保存对应的 API Key".into());
             }
+            if candidate_key.is_some_and(|key| {
+                key.is_empty()
+                    || key.len() > 8192
+                    || key.chars().any(char::is_control)
+                    || key.contains("{{")
+            }) {
+                return Err("API Key 格式无效".into());
+            }
+            let authorization = candidate_key.map_or_else(
+                || format!("Bearer {{{{secret:{secret}}}}}"),
+                |key| format!("Bearer {key}"),
+            );
             let mut req = HttpRequest::post(
                 &config.endpoint,
-                serde_json::to_vec(&json!({
-                    "model":config.model,"stream":true,
-                    "messages":[{"role":"system","content":system},{"role":"user","content":user}]
-                }))
-                .map_err(|_| Error::Invalid("无法编码 API 请求".into()))?,
+                serde_json::to_vec(&api_request_body(config, system, user))
+                    .map_err(|_| Error::Invalid("无法编码 API 请求".into()))?,
             )
             .header("Content-Type", "application/json")
-            .header("Authorization", &format!("Bearer {{{{secret:{secret}}}}}"));
+            .header("Authorization", &authorization);
             req.timeout_ms = Some(30_000);
             let stream = host::fetch_stream(&req)?;
             if !(200..300).contains(&stream.status()) {
@@ -93,13 +114,18 @@ impl Transport {
                 Ok(None)
             }
             Self::Api { stream, parser } => {
-                let chunk = stream.read(64 * 1024, 0)?;
-                parser.push(&chunk.bytes)?;
-                if chunk.done || parser.done {
-                    parser.finish().map(Some)
-                } else {
-                    Ok(None)
+                // Drain arrived chunks within a bounded budget; never manufacture text or wait for a token.
+                for _ in 0..8 {
+                    let chunk = stream.read(16 * 1024, 0)?;
+                    parser.push(&chunk.bytes)?;
+                    if chunk.done || parser.done {
+                        return parser.finish().map(Some);
+                    }
+                    if chunk.bytes.is_empty() {
+                        break;
+                    }
                 }
+                Ok(None)
             }
         }
     }
@@ -119,6 +145,27 @@ impl Transport {
             Self::Api { stream, .. } => stream.close(),
         }
     }
+}
+
+fn api_request_body(config: &Config, system: &str, user: &str) -> Value {
+    let mut body = json!({
+        "model":config.model,"stream":true,
+        "messages":[{"role":"system","content":system},{"role":"user","content":user}]
+    });
+    let host = url::Url::parse(&config.endpoint)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_default();
+    // Use each service's documented switch; unknown compatible APIs may reject foreign parameters.
+    if host == "dashscope.aliyuncs.com"
+        || host.ends_with(".maas.aliyuncs.com")
+        || host.ends_with(".dashscope.aliyuncs.com")
+    {
+        body["enable_thinking"] = json!(false);
+    } else if host == "api.deepseek.com" {
+        body["thinking"] = json!({"type":"disabled"});
+    }
+    body
 }
 
 pub fn codex_command(model: &str) -> host::Command {
@@ -169,6 +216,38 @@ pub fn http_error(status: u16) -> Error {
         _ => "请检查 Endpoint、模型名称和服务配置",
     };
     format!("API 请求失败（HTTP {status}）：{hint}").into()
+}
+
+#[cfg(test)]
+mod thinking_tests {
+    use super::*;
+    #[test]
+    fn disables_thinking_using_the_services_own_protocol() {
+        let mut config = Config {
+            language: "zh".into(),
+            model: "qwen-flash".into(),
+            endpoint:
+                "https://llm-test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions"
+                    .into(),
+            prompt: String::new(),
+            auto_copy: false,
+            secret: String::new(),
+        };
+        let body = api_request_body(&config, "system", "user");
+        assert_eq!(body["enable_thinking"], false);
+        assert_eq!(body["stream"], true);
+        config.endpoint = "https://api.deepseek.com/chat/completions".into();
+        assert_eq!(
+            api_request_body(&config, "system", "user")["thinking"]["type"],
+            "disabled"
+        );
+        config.endpoint = "https://api.openai.com/v1/chat/completions".into();
+        assert!(
+            api_request_body(&config, "system", "user")
+                .get("enable_thinking")
+                .is_none()
+        );
+    }
 }
 
 #[derive(Default)]

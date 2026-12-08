@@ -134,7 +134,10 @@ fn frame_busy_guard_and_cancel_are_enforced_in_rust() {
         &h,
         serde_json::json!({"type":"action","action":"cancel"}),
     );
-    assert_eq!(result["state"]["busy"], false);
+    assert_eq!(result["state"]["busy"], true);
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.tick(&key).unwrap();
+    assert!(p.running.is_empty());
     assert!(h.commit_draft().unwrap().message.is_empty());
 }
 
@@ -433,6 +436,7 @@ fn cancelling_also_discards_queued_auto_generation() {
     p.cancel(&key);
     h.on_fetch(|_| panic!("cancelled auto generation must not start"));
     p.handle_events(&[queued], &ctx);
+    p.tick(&key).unwrap();
     assert!(p.running.is_empty());
     assert!(p.auto_pending.is_empty());
 }
@@ -733,4 +737,332 @@ fn automatic_preview_copies_the_same_message_as_the_global_preview() {
         );
         assert!(h.commit_draft().unwrap().message.is_empty());
     }
+}
+
+fn draft_test_argument(key: Option<&str>) -> String {
+    serde_json::json!({"requestId":"draft-one","backend":"api","model":"candidate-model","endpoint":"https://api.openai.com/v1","secret":"api-openai","candidateKey":key}).to_string()
+}
+
+#[test]
+fn draft_verification_uses_candidate_without_replacing_stored_key_or_settings() {
+    let h = setup();
+    let before_storage = h.storage();
+    h.set_secret("api-openai", "stored-key");
+    h.on_fetch(|req| {
+        assert!(
+            req.headers
+                .iter()
+                .any(|(name, value)| name == "Authorization" && value == "Bearer candidate-key")
+        );
+        let body: serde_json::Value = serde_json::from_slice(req.body.as_ref().unwrap()).unwrap();
+        assert_eq!(body["model"], "candidate-model");
+        Ok(HttpResponse {
+            status: 200,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: br#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#.to_vec(),
+        })
+    });
+    let mut p = GitCommitTool::default();
+    p.run_command(
+        "test-connection",
+        &h.invocation(),
+        Some(&draft_test_argument(Some("candidate-key"))),
+    )
+    .unwrap();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.tick_settings_test(&key);
+    let state = p
+        .run_command("settings-state", &h.invocation(), None)
+        .unwrap()
+        .unwrap();
+    assert!(state.contains("draft-one"));
+    assert!(!state.contains("candidate-key"));
+    assert_eq!(p.settings_results[&key], ("draft-one".into(), true));
+    assert_eq!(h.storage(), before_storage);
+    assert_eq!(
+        configuration("openai", &h.invocation()).unwrap().model,
+        "gpt-4o-mini"
+    );
+    h.on_fetch(|req| {
+        assert!(
+            req.headers
+                .iter()
+                .any(|(name, value)| name == "Authorization" && value == "Bearer stored-key")
+        );
+        Ok(HttpResponse {
+            status: 401,
+            headers: vec![],
+            body: vec![],
+        })
+    });
+    assert!(p.test_connection(&h.invocation()).is_err());
+}
+
+#[test]
+fn draft_verification_rejects_http_errors_and_cancellation_never_reports_success() {
+    let h = setup();
+    let before_storage = h.storage();
+    h.on_fetch(|_| {
+        Ok(HttpResponse {
+            status: 401,
+            headers: vec![],
+            body: b"do not expose server body".to_vec(),
+        })
+    });
+    let mut p = GitCommitTool::default();
+    let error = p
+        .run_command(
+            "test-connection",
+            &h.invocation(),
+            Some(&draft_test_argument(Some("candidate-key"))),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("401"));
+    assert!(!error.to_string().contains("server body"));
+    assert_eq!(h.storage(), before_storage);
+    h.on_fetch(|_| {
+        Ok(HttpResponse {
+            status: 200,
+            headers: vec![],
+            body: vec![],
+        })
+    });
+    p.run_command(
+        "test-connection",
+        &h.invocation(),
+        Some(&draft_test_argument(Some("candidate-key"))),
+    )
+    .unwrap();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.cancel_settings_test(&key);
+    assert_eq!(p.settings_results[&key], ("draft-one".into(), false));
+    assert!(h.commit_draft().unwrap().message.is_empty());
+}
+
+#[test]
+fn draft_key_cannot_inject_a_secret_placeholder_or_control_header() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    for key in ["{{secret:another-key}}", "bad\r\nHeader: value", ""] {
+        assert!(
+            p.run_command(
+                "test-connection",
+                &h.invocation(),
+                Some(&draft_test_argument(Some(key)))
+            )
+            .is_err()
+        );
+    }
+    assert!(h.requests().is_empty());
+}
+
+fn delayed_sse(h: &MockHost, fail_after_partial: bool) {
+    let mut wire = b"data: {\"choices\":[{\"delta\":{\"content\":\"feat: first\"},\"finish_reason\":null}]}\n\n".to_vec();
+    // The mock returns buffered bytes; padding forces multiple bounded receive turns.
+    wire.extend(": keepalive\n\n".repeat(24000).bytes());
+    if fail_after_partial {
+        wire.extend(b"data: {\"error\":{\"message\":\"private server detail\"}}\n\n");
+    } else {
+        wire.extend(b"data: {\"choices\":[{\"delta\":{\"content\":\" second\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n");
+    }
+    h.on_fetch(move |_| {
+        Ok(HttpResponse {
+            status: 200,
+            headers: vec![("content-type".into(), "text/event-stream".into())],
+            body: wire.clone(),
+        })
+    });
+}
+
+#[test]
+fn commit_receives_real_partial_output_before_completion_and_status_is_visible() {
+    let h = setup();
+    delayed_sse(&h, false);
+    let mut p = GitCommitTool::default();
+    p.generate(&h.invocation(), false).unwrap();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.tick(&key).unwrap();
+    assert!(p.running.contains_key(&key));
+    assert_eq!(h.commit_draft().unwrap().message, "[本次迭代] feat: first");
+    assert_eq!(
+        h.status_items()["generation"].command.as_deref(),
+        Some("cancel")
+    );
+    while p.running.contains_key(&key) {
+        p.tick(&key).unwrap();
+    }
+    assert_eq!(
+        h.commit_draft().unwrap().message,
+        "[本次迭代] feat: first second"
+    );
+    assert!(h.status_items()["generation"].text.contains("已完成"));
+    assert!(h.status_items()["generation"].command.is_none());
+}
+
+#[test]
+fn cancelling_stream_restores_original_but_never_overwrites_a_user_edit() {
+    for edit in [false, true] {
+        let h = setup();
+        h.edit_commit_message("original draft");
+        delayed_sse(&h, false);
+        let mut p = GitCommitTool::default();
+        p.generate(&h.invocation(), false).unwrap();
+        let (_, key) = project_key(&h.invocation()).unwrap();
+        p.tick(&key).unwrap();
+        assert!(h.commit_draft().unwrap().message.contains("feat: first"));
+        if edit {
+            h.edit_commit_message("user's new draft");
+        }
+        p.cancel(&key);
+        p.tick(&key).unwrap();
+        assert_eq!(
+            h.commit_draft().unwrap().message,
+            if edit {
+                "user's new draft"
+            } else {
+                "original draft"
+            }
+        );
+    }
+}
+
+#[test]
+fn streaming_error_restores_original_and_user_edits_block_later_deltas() {
+    for fail in [false, true] {
+        let h = setup();
+        h.edit_commit_message("original draft");
+        delayed_sse(&h, fail);
+        let mut p = GitCommitTool::default();
+        p.generate(&h.invocation(), false).unwrap();
+        let (_, key) = project_key(&h.invocation()).unwrap();
+        p.tick(&key).unwrap();
+        if !fail {
+            h.edit_commit_message("manual edit");
+        }
+        let mut failed = false;
+        while p.running.contains_key(&key) {
+            if p.tick(&key).is_err() {
+                failed = true;
+            }
+        }
+        assert_eq!(failed, fail);
+        assert_eq!(
+            h.commit_draft().unwrap().message,
+            if fail {
+                "original draft"
+            } else {
+                "manual edit"
+            }
+        );
+    }
+}
+
+#[test]
+fn duplicate_generate_preserves_busy_status_and_automatic_errors_end_it() {
+    let h = setup();
+    delayed_sse(&h, false);
+    let mut p = GitCommitTool::default();
+    p.generate(&h.invocation(), false).unwrap();
+    assert!(p.generate(&h.invocation(), false).is_err());
+    assert_eq!(
+        h.status_items()["generation"].command.as_deref(),
+        Some("cancel")
+    );
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.cancel(&key);
+    p.tick(&key).unwrap();
+    h.on_fetch(|_| {
+        Ok(HttpResponse {
+            status: 401,
+            headers: vec![],
+            body: vec![],
+        })
+    });
+    assert!(p.generate_mode(&h.invocation(), true, false).is_err());
+    assert!(h.status_items()["generation"].text.contains("失败"));
+    assert!(h.status_items()["generation"].command.is_none());
+}
+
+#[test]
+fn clipboard_failure_does_not_revert_completed_stream_or_break_cached_result() {
+    let h = setup();
+    h.set_setting("autoCopy", "true");
+    let mut p = GitCommitTool::default();
+    p.generate(&h.invocation(), false).unwrap();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    let h = h.with_capabilities(&[
+        "project.read",
+        "vcs.read",
+        "vcs.write",
+        "storage",
+        "events",
+        "secrets",
+        "net:api.openai.com",
+    ]);
+    p.tick(&key).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "[本次迭代] feat: update");
+    assert!(p.statuses[&key].contains("复制"));
+    assert!(p.generate(&h.invocation(), false).is_ok());
+}
+
+#[test]
+fn cancel_defers_draft_restore_to_the_original_timer_window() {
+    let h = setup();
+    h.edit_commit_message("window A original");
+    delayed_sse(&h, false);
+    let mut p = GitCommitTool::default();
+    p.generate(&h.invocation(), false).unwrap();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.tick(&key).unwrap();
+    let original_window = h.commit_draft().unwrap();
+    let mut other_window = original_window.clone();
+    other_window.message = "window B user draft".into();
+    // Per-window revisions can coincide. Cancellation itself must not write to its caller.
+    h.set_commit_draft(Some(other_window.clone()));
+    p.cancel(&key);
+    assert_eq!(h.commit_draft().unwrap().message, other_window.message);
+    // The host routes the scheduled timer back to the window that started generation.
+    h.set_commit_draft(Some(original_window));
+    p.tick(&key).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "window A original");
+    assert!(p.running.is_empty());
+}
+
+#[test]
+fn cancel_cleans_up_when_the_original_window_timer_is_gone() {
+    let h = setup();
+    delayed_sse(&h, false);
+    let mut p = GitCommitTool::default();
+    p.generate(&h.invocation(), false).unwrap();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.tick(&key).unwrap();
+    host::cancel_schedule(&p.running[&key].stream_timer);
+    h.edit_commit_message("other window user's draft");
+    p.cancel(&key);
+    let cleanup = h.fire_timer(&p.running[&key].cancel_timer).unwrap();
+    p.handle_events(&[cleanup], &h.invocation());
+    assert!(p.running.is_empty());
+    assert_eq!(
+        h.commit_draft().unwrap().message,
+        "other window user's draft"
+    );
+}
+
+#[test]
+fn cancelled_run_can_restart_after_all_cleanup_timers_disappear() {
+    let h = setup();
+    delayed_sse(&h, false);
+    let mut p = GitCommitTool::default();
+    p.generate(&h.invocation(), false).unwrap();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    let old_timer = Event::Timer(p.running[&key].stream_timer.clone());
+    let old_cleanup = Event::Timer(p.running[&key].cancel_timer.clone());
+    p.cancel(&key);
+    host::cancel_schedule(&p.running[&key].stream_timer);
+    host::cancel_schedule(&p.running[&key].cancel_timer);
+    h.edit_commit_message("surviving window draft");
+    p.generate_mode(&h.invocation(), true, true).unwrap();
+    p.handle_events(&[old_timer, old_cleanup], &h.invocation());
+    assert_eq!(h.commit_draft().unwrap().message, "surviving window draft");
+    assert!(!p.running[&key].cancelled);
 }

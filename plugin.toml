@@ -1,14 +1,14 @@
-id = "zhanghl.git-commit-tool"
+id = "zhanghl.git-commit-auto"
 name = "Git Commit Auto"
-version = "0.3.0"
+version = "0.3.1"
 description = "Commit messages with custom APIs, global iteration tags and draft protection."
 authors = ["zhanghl"]
 license = "MIT"
-icon = "assets/icons/commit-tool-vector.svg"
+icon = "assets/icons/commit-auto-vector.svg"
 categories = ["vcs", "ai"]
 engines.openidea = "^1.21"
 wasm = "dist/plugin.wasm"
-activation = ["on-command:*", "on-view:commit-tool", "on-event:settings-changed", "on-event:action-performed", "on-event:vcs-changed", "on-schedule:60"]
+activation = ["on-command:*", "on-view:commit-auto", "on-event:settings-changed", "on-event:action-performed", "on-event:vcs-changed", "on-schedule:60"]
 
 [capabilities]
 required = ["project.read", "vcs.read", "vcs.write", "storage", "events", "clipboard"]
@@ -22,14 +22,14 @@ width = 940
 height = 820
 
 [[contributes.views]]
-id = "commit-tool"
+id = "commit-auto"
 title = "Git Commit Auto"
 location = "right"
-icon = "assets/icons/commit-tool-vector.svg"
+icon = "assets/icons/commit-auto-vector.svg"
 
 [[contributes.commands]]
 id = "generate"
-icon = "ext:zhanghl.git-commit-tool/view-commit-tool"
+icon = "ext:zhanghl.git-commit-auto/view-commit-auto"
 title = "Git Commit Auto: Generate commit message"
 category = "Git Commit Auto"
 

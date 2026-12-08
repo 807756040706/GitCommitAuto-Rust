@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class IconContract(unittest.TestCase):
     def test_icon_is_compact_geometry_not_pixel_trace(self):
-        data = (ROOT / 'assets/icons/commit-tool-vector.svg').read_bytes()
+        data = (ROOT / 'assets/icons/commit-auto-vector.svg').read_bytes()
         root = ET.fromstring(data)
         ns = {'s': 'http://www.w3.org/2000/svg'}
         self.assertLessEqual(len(data), 16 * 1024)

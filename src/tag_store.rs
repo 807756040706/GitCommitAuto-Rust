@@ -38,7 +38,7 @@ pub fn write(tags: &[String], selected: &str) -> Result<(), Error> {
         serde_json::to_string(&value).map_err(|_| Error::Invalid("无法保存全局标签".into()))?;
     // Catalog and selection become authoritative in one storage write, including an empty catalog.
     host::storage::set(KEY, &json)?;
-    host::refresh_view("commit-tool");
+    host::refresh_view("commit-auto");
     Ok(())
 }
 

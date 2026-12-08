@@ -17,7 +17,7 @@ fn connection_test_uses_native_profile_and_never_fills_commit_draft() {
             body: br#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#.to_vec(),
         })
     });
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.test_connection(&h.invocation()).unwrap();
     assert!(p.test_connection(&h.invocation()).is_err());
     let (_, key) = project_key(&h.invocation()).unwrap();
@@ -40,7 +40,7 @@ fn closing_project_cancels_connection_test() {
             body: br#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#.to_vec(),
         })
     });
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.test_connection(&h.invocation()).unwrap();
     let (project, _) = project_key(&h.invocation()).unwrap();
     p.handle_events(
@@ -52,7 +52,7 @@ fn closing_project_cancels_connection_test() {
     assert!(h.commit_draft().unwrap().message.is_empty());
 }
 
-fn frame(p: &mut GitCommitTool, h: &MockHost, event: serde_json::Value) -> serde_json::Value {
+fn frame(p: &mut GitCommitAuto, h: &MockHost, event: serde_json::Value) -> serde_json::Value {
     let (_, key) = project_key(&h.invocation()).unwrap();
     let request =
         serde_json::json!({ "id": 1, "client": "test-frame", "project": key, "event": event });
@@ -68,7 +68,7 @@ fn frame(p: &mut GitCommitTool, h: &MockHost, event: serde_json::Value) -> serde
 #[test]
 fn panel_explicit_generation_requests_fresh_output_on_unchanged_diff() {
     let h = setup();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     for expected in 1..=2 {
         let reply = frame(
@@ -85,7 +85,7 @@ fn panel_explicit_generation_requests_fresh_output_on_unchanged_diff() {
 #[test]
 fn row_delete_targets_clicked_tag_even_after_selection_changes() {
     let h = setup();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     let mut state = load(&key).unwrap();
     state.tags = vec!["A".into(), "B".into()];
@@ -122,7 +122,7 @@ fn panel_body_submit_omits_tag_and_keeps_draft_protection() {
     set_global("commitListenerMergeTag", "true");
     let ctx = h.invocation();
     let (_, key) = project_key(&ctx).unwrap();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&ctx, false).unwrap();
     p.tick(&key).unwrap();
     let mut state = load(&key).unwrap();
@@ -154,7 +154,7 @@ fn panel_body_submit_omits_tag_and_keeps_draft_protection() {
 #[test]
 fn frame_edits_and_adds_tags_then_uses_existing_draft_protection() {
     let h = setup();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.tick(&key).unwrap();
@@ -184,7 +184,7 @@ fn frame_edits_and_adds_tags_then_uses_existing_draft_protection() {
 #[test]
 fn frame_rejects_cross_project_and_unknown_messages() {
     let h = setup();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let request = serde_json::json!({"project":"previous-project","client":"test-frame","id":1,"event":{"type":"addTag","value":"wrong"}});
     assert!(
         p.handle(
@@ -210,7 +210,7 @@ fn frame_rejects_cross_project_and_unknown_messages() {
 #[test]
 fn frame_busy_guard_and_cancel_are_enforced_in_rust() {
     let h = setup();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
     let result = frame(
         &mut p,
@@ -241,7 +241,7 @@ fn frame_never_interpolates_generated_text_as_markup() {
     state.add_tag("<img src=x onerror=attack()>").unwrap();
     tag_store::write(&state.tags, &state.selected).unwrap();
     save(&key, &state).unwrap();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let view = p.render(VIEW, None, &ctx).unwrap();
     let Body::Html(html) = view.body else {
         panic!("expected HTML")
@@ -256,7 +256,7 @@ fn frame_never_interpolates_generated_text_as_markup() {
 #[test]
 fn frame_keeps_editing_whitespace_and_echoes_only_the_request_client() {
     let h = setup();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let result = frame(
         &mut p,
         &h,
@@ -270,7 +270,7 @@ fn frame_keeps_editing_whitespace_and_echoes_only_the_request_client() {
 #[test]
 fn failed_snapshot_still_sends_a_correlated_error_reply() {
     let h = setup();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     frame(&mut p, &h, serde_json::json!({"type":"ready"}));
     host::storage::set(&key, "invalid state").unwrap();
@@ -337,7 +337,7 @@ fn generates_selected_diff_and_fills_exactly_one_user_tag() {
     let h = setup();
     let ctx = h.invocation();
     let (_, key) = project_key(&ctx).unwrap();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&ctx, false).unwrap();
     p.tick(&key).unwrap();
     assert_eq!(h.commit_draft().unwrap().message, "[本次迭代] feat: update");
@@ -353,7 +353,7 @@ fn changed_message_during_generation_is_preserved() {
     let h = setup();
     let ctx = h.invocation();
     let (_, key) = project_key(&ctx).unwrap();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&ctx, false).unwrap();
     h.edit_commit_message("用户正在编辑");
     p.tick(&key).unwrap();
@@ -367,7 +367,7 @@ fn changed_selection_blocks_write_even_when_message_is_identical() {
     let h = setup();
     let ctx = h.invocation();
     let (_, key) = project_key(&ctx).unwrap();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&ctx, false).unwrap();
     let mut d = h.commit_draft().unwrap();
     d.changes[0].diff = Some("+later edit".into());
@@ -381,7 +381,7 @@ fn cancel_never_fills_a_partial_result() {
     let h = setup();
     let ctx = h.invocation();
     let (_, key) = project_key(&ctx).unwrap();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&ctx, false).unwrap();
     p.cancel(&key);
     p.tick(&key).unwrap();
@@ -400,7 +400,7 @@ fn api_error_never_destroys_draft_or_echoes_server_secrets() {
         })
     });
     h.edit_commit_message("keep me");
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let error = p.generate(&h.invocation(), false).unwrap_err().to_string();
     assert!(error.contains("401"));
     assert!(!error.contains("Authorization"));
@@ -432,7 +432,7 @@ fn no_selected_changes_never_starts_provider() {
     h.set_commit_draft(Some(CommitDraft::default()));
     h.on_fetch(|_| panic!("must not request network"));
     assert!(
-        GitCommitTool::default()
+        GitCommitAuto::default()
             .generate(&h.invocation(), false)
             .is_err()
     );
@@ -443,7 +443,7 @@ fn switching_tag_replaces_existing_prefix_without_regenerating() {
     let h = setup();
     let ctx = h.invocation();
     let (_, key) = project_key(&ctx).unwrap();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&ctx, false).unwrap();
     p.tick(&key).unwrap();
     let mut state = load(&key).unwrap();
@@ -459,7 +459,7 @@ fn closing_project_releases_running_task() {
     let h = setup();
     let ctx = h.invocation();
     let (_, key) = project_key(&ctx).unwrap();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&ctx, false).unwrap();
     p.handle_events(&[Event::ProjectClosed("/project".into())], &ctx);
     assert!(!p.running.contains_key(&key));
@@ -472,7 +472,7 @@ fn disabling_auto_generate_blocks_queued_timer() {
     let h = setup();
     set_global("autoGenerate", "false");
     h.on_fetch(|_| panic!("disabled auto generation must not request network"));
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.auto_pending
         .insert(project_key(&h.invocation()).unwrap().1);
     p.handle_events(
@@ -494,7 +494,7 @@ fn no_tag_placeholder_cannot_be_a_tag() {
 fn auto_generation_timers_are_independent_per_project() {
     let h = setup();
     set_global("autoGenerate", "true");
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let action = Event::ActionPerformed(openidea_plugin::ActionPerformed {
         action: "vcs.commit".into(),
         title: "Commit".into(),
@@ -512,7 +512,7 @@ fn failed_post_write_storage_reports_that_draft_was_written() {
     let h = setup();
     let ctx = h.invocation();
     let (_, key) = project_key(&ctx).unwrap();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&ctx, false).unwrap();
     p.tick(&key).unwrap();
     let mut state = load(&key).unwrap();
@@ -530,7 +530,7 @@ fn cancelling_also_discards_queued_auto_generation() {
     set_global("autoGenerate", "true");
     let ctx = h.invocation();
     let (_, key) = project_key(&ctx).unwrap();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&ctx, false).unwrap();
     let action = Event::ActionPerformed(openidea_plugin::ActionPerformed {
         action: "vcs.commit".into(),
@@ -576,7 +576,7 @@ fn native_settings_are_authoritative_over_retired_dialog_storage() {
 #[test]
 fn panel_settings_text_opens_the_official_dialog() {
     let h = setup();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.action("settings", &h.invocation()).unwrap();
     assert_eq!(h.revealed_views(), vec![settings::VIEW]);
 }
@@ -651,7 +651,7 @@ fn panel_auto_generate_preserves_commit_message_and_only_updates_preview() {
     let h = setup();
     set_global("panelAutoGenerate", "true");
     h.edit_commit_message("正在编写的提交消息");
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.frame_event(ui::Event::Ready, &h.invocation()).unwrap();
     assert!(p.running.contains_key(&key));
@@ -665,7 +665,7 @@ fn panel_auto_generate_preserves_commit_message_and_only_updates_preview() {
 #[test]
 fn automatic_fill_can_omit_tag_without_removing_the_selected_tag() {
     let h = setup();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     set_global("commitListenerMergeTag", "false");
     p.generate_mode(&h.invocation(), false, true).unwrap();
@@ -680,7 +680,7 @@ fn preview_only_tag_changes_do_not_claim_the_manual_draft() {
     let h = setup();
     set_global("panelAutoGenerate", "true");
     h.edit_commit_message("手动消息");
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.frame_event(ui::Event::Ready, &h.invocation()).unwrap();
     p.tick(&key).unwrap();
@@ -697,7 +697,7 @@ fn settings_metadata_does_not_need_an_open_project_or_return_keys() {
     let h = setup();
     h.set_secret("api-openai", "synthetic-private-value");
     h.set_project_root(None);
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let raw = p
         .run_command("settings-state", &h.invocation(), None)
         .unwrap()
@@ -716,7 +716,7 @@ fn named_settings_migrate_legacy_panel_mode_visibly_and_use_edited_profile() {
         r#"[{"id":"openai","name":"OpenAI","endpoint":"https://api.openai.com/v1","model":"edited-model","secret":"api-openai"}]"#,
     );
     set_global("selectedApiProfile", r#""openai""#);
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let snapshot = frame(&mut p, &h, serde_json::json!({"type":"ready"}));
     assert_eq!(snapshot["state"]["namedApi"], true);
     assert_eq!(snapshot["state"]["backend"], "api");
@@ -732,7 +732,7 @@ fn commit_auto_fill_waits_for_panel_preview_and_has_an_independent_cooldown() {
     set_global("panelAutoGenerate", "true");
     set_global("autoGenerate", "true");
     let ctx = h.invocation();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&ctx).unwrap();
     p.frame_event(ui::Event::Ready, &ctx).unwrap();
     let action = Event::ActionPerformed(openidea_plugin::ActionPerformed {
@@ -759,7 +759,7 @@ fn deleting_all_named_profiles_does_not_restore_legacy_provider_modes() {
     set_global("apiProfilesVersion", "1");
     set_global("apiProfiles", "[]");
     set_global("selectedApiProfile", r#""""#);
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let snapshot = frame(&mut p, &h, serde_json::json!({"type":"ready"}));
     assert_eq!(snapshot["state"]["namedApi"], true);
     assert_eq!(snapshot["state"]["backend"], "api");
@@ -774,7 +774,7 @@ fn global_backend_overrides_a_saved_panel_choice() {
     let mut state = load(&key).unwrap();
     state.backend = "codex".into();
     save(&key, &state).unwrap();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
     assert_eq!(p.running[&key].state.backend, "api");
     p.tick(&key).unwrap();
@@ -785,7 +785,7 @@ fn manual_generation_preview_copy_and_tag_changes_honor_global_merge_switch() {
     let h = setup();
     set_global("commitListenerMergeTag", "false");
     let (_, key) = project_key(&h.invocation()).unwrap();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
     p.tick(&key).unwrap();
     assert_eq!(h.commit_draft().unwrap().message, "feat: update");
@@ -819,7 +819,7 @@ fn generation_completion_uses_the_latest_global_tag_policy() {
             if initial { "true" } else { "false" },
         );
         let (_, key) = project_key(&h.invocation()).unwrap();
-        let mut p = GitCommitTool::default();
+        let mut p = GitCommitAuto::default();
         p.generate(&h.invocation(), false).unwrap();
         set_global(
             "commitListenerMergeTag",
@@ -844,7 +844,7 @@ fn automatic_preview_copies_the_same_message_as_the_global_preview() {
             if merge { "true" } else { "false" },
         );
         let (_, key) = project_key(&h.invocation()).unwrap();
-        let mut p = GitCommitTool::default();
+        let mut p = GitCommitAuto::default();
         p.generate_mode(&h.invocation(), false, false).unwrap();
         p.tick(&key).unwrap();
         let snapshot = frame(&mut p, &h, serde_json::json!({"type":"ready"}));
@@ -879,7 +879,7 @@ fn draft_verification_uses_candidate_without_replacing_stored_key_or_settings() 
             body: br#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#.to_vec(),
         })
     });
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.run_command(
         "test-connection",
         &h.invocation(),
@@ -926,7 +926,7 @@ fn draft_verification_rejects_http_errors_and_cancellation_never_reports_success
             body: b"do not expose server body".to_vec(),
         })
     });
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let error = p
         .run_command(
             "test-connection",
@@ -959,7 +959,7 @@ fn draft_verification_rejects_http_errors_and_cancellation_never_reports_success
 #[test]
 fn draft_key_cannot_inject_a_secret_placeholder_or_control_header() {
     let h = setup();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     for key in ["{{secret:another-key}}", "bad\r\nHeader: value", ""] {
         assert!(
             p.run_command(
@@ -995,7 +995,7 @@ fn delayed_sse(h: &MockHost, fail_after_partial: bool) {
 fn commit_receives_real_partial_output_before_completion_and_status_is_visible() {
     let h = setup();
     delayed_sse(&h, false);
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.tick(&key).unwrap();
@@ -1022,7 +1022,7 @@ fn cancelling_stream_restores_original_but_never_overwrites_a_user_edit() {
         let h = setup();
         h.edit_commit_message("original draft");
         delayed_sse(&h, false);
-        let mut p = GitCommitTool::default();
+        let mut p = GitCommitAuto::default();
         p.generate(&h.invocation(), false).unwrap();
         let (_, key) = project_key(&h.invocation()).unwrap();
         p.tick(&key).unwrap();
@@ -1049,7 +1049,7 @@ fn streaming_error_restores_original_and_user_edits_block_later_deltas() {
         let h = setup();
         h.edit_commit_message("original draft");
         delayed_sse(&h, fail);
-        let mut p = GitCommitTool::default();
+        let mut p = GitCommitAuto::default();
         p.generate(&h.invocation(), false).unwrap();
         let (_, key) = project_key(&h.invocation()).unwrap();
         p.tick(&key).unwrap();
@@ -1078,7 +1078,7 @@ fn streaming_error_restores_original_and_user_edits_block_later_deltas() {
 fn duplicate_generate_preserves_busy_status_and_automatic_errors_end_it() {
     let h = setup();
     delayed_sse(&h, false);
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
     assert!(p.generate(&h.invocation(), false).is_err());
     assert_eq!(
@@ -1104,7 +1104,7 @@ fn duplicate_generate_preserves_busy_status_and_automatic_errors_end_it() {
 fn clipboard_failure_does_not_revert_completed_stream_or_break_cached_result() {
     let h = setup();
     set_global("autoCopy", "true");
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
     let (_, key) = project_key(&h.invocation()).unwrap();
     let h = h.with_capabilities(&[
@@ -1127,7 +1127,7 @@ fn cancel_defers_draft_restore_to_the_original_timer_window() {
     let h = setup();
     h.edit_commit_message("window A original");
     delayed_sse(&h, false);
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.tick(&key).unwrap();
@@ -1149,7 +1149,7 @@ fn cancel_defers_draft_restore_to_the_original_timer_window() {
 fn cancel_cleans_up_when_the_original_window_timer_is_gone() {
     let h = setup();
     delayed_sse(&h, false);
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.tick(&key).unwrap();
@@ -1169,7 +1169,7 @@ fn cancel_cleans_up_when_the_original_window_timer_is_gone() {
 fn cancelled_run_can_restart_after_all_cleanup_timers_disappear() {
     let h = setup();
     delayed_sse(&h, false);
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
     let (_, key) = project_key(&h.invocation()).unwrap();
     let old_timer = Event::Timer(p.running[&key].stream_timer.clone());
@@ -1191,7 +1191,7 @@ fn no_presets_and_no_local_process_even_with_legacy_codex_selection() {
     h.set_project_root(Some("/project"));
     set_global("configuration", r#""codex""#);
     assert!(configuration("api", &h.invocation()).is_err());
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let draft = serde_json::json!({"requestId":"retired", "backend":"codex", "model":"", "endpoint":"", "secret":"", "candidateKey":null}).to_string();
     assert!(
         p.run_command("test-connection", &h.invocation(), Some(&draft))
@@ -1292,7 +1292,7 @@ fn submit_fills_without_running_host_actions_or_changing_inclusion() {
         counter.fetch_add(1, Ordering::SeqCst);
         Ok(None)
     });
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.generate(&h.invocation(), false).unwrap();
     p.tick(&key).unwrap();
@@ -1313,7 +1313,7 @@ fn submit_fills_without_running_host_actions_or_changing_inclusion() {
 #[test]
 fn global_tag_refresh_updates_owned_commit_and_preview_without_touching_manual_text() {
     let h = setup();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.generate(&h.invocation(), false).unwrap();
     p.tick(&key).unwrap();
@@ -1332,7 +1332,7 @@ fn global_tag_refresh_updates_owned_commit_and_preview_without_touching_manual_t
 #[test]
 fn global_tag_sync_does_not_require_opening_plugin_panel() {
     let h = setup();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.generate(&h.invocation(), false).unwrap();
     p.tick(&key).unwrap();
@@ -1363,7 +1363,7 @@ fn official_commit_event_clears_only_matching_checked_result() {
         "checkout: moving to another",
     ] {
         let h = setup();
-        let mut p = GitCommitTool::default();
+        let mut p = GitCommitAuto::default();
         let (_, key) = project_key(&h.invocation()).unwrap();
         p.generate(&h.invocation(), false).unwrap();
         p.tick(&key).unwrap();
@@ -1407,7 +1407,7 @@ fn official_commit_event_clears_only_matching_checked_result() {
 fn proven_commit_preserves_a_new_manual_draft() {
     use openidea_plugin::commit::CommitChecks;
     let h = setup();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.generate(&h.invocation(), false).unwrap();
     p.tick(&key).unwrap();
@@ -1437,7 +1437,7 @@ fn proven_commit_preserves_a_new_manual_draft() {
 fn official_commit_event_preserves_new_result_and_unrelated_history() {
     use openidea_plugin::commit::CommitChecks;
     let h = setup();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.generate(&h.invocation(), false).unwrap();
     p.tick(&key).unwrap();
@@ -1475,17 +1475,17 @@ fn official_commit_event_preserves_new_result_and_unrelated_history() {
 fn first_global_tag_after_restart_updates_a_previously_untagged_draft() {
     let h = setup();
     tag_store::write(&[], "").unwrap();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.generate(&h.invocation(), false).unwrap();
     p.tick(&key).unwrap();
     assert_eq!(h.commit_draft().unwrap().message, "feat: update");
-    let mut restarted = GitCommitTool::default();
+    let mut restarted = GitCommitAuto::default();
     tag_store::write(&["首次标签".into()], "首次标签").unwrap();
     restarted.handle_events(&[Event::Timer(format!("tag-sync-{key}"))], &h.invocation());
     assert_eq!(h.commit_draft().unwrap().message, "[首次标签] feat: update");
     restarted.action("apply-body", &h.invocation()).unwrap();
-    let mut restarted_again = GitCommitTool::default();
+    let mut restarted_again = GitCommitAuto::default();
     restarted_again.handle_events(&[Event::Timer(format!("tag-sync-{key}"))], &h.invocation());
     assert_eq!(h.commit_draft().unwrap().message, "feat: update");
 }
@@ -1493,7 +1493,7 @@ fn first_global_tag_after_restart_updates_a_previously_untagged_draft() {
 #[test]
 fn tag_change_during_cancelled_regeneration_is_retried_after_cleanup() {
     let h = setup();
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.generate(&h.invocation(), false).unwrap();
     p.tick(&key).unwrap();
@@ -1514,7 +1514,7 @@ fn set_global(key: &str, raw: &str) {
 }
 
 fn settings_request(
-    p: &mut GitCommitTool,
+    p: &mut GitCommitAuto,
     h: &MockHost,
     action: serde_json::Value,
 ) -> serde_json::Value {
@@ -1547,7 +1547,7 @@ fn official_settings_validate_before_creating_profile_or_storing_key() {
             body: vec![],
         })
     });
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let snapshot = settings_request(&mut p, &h, serde_json::json!({"action":"load"}));
     let before = h.storage();
     let response = settings_request(
@@ -1571,7 +1571,7 @@ fn official_settings_success_saves_global_profile_and_key_but_never_echoes_key()
             body: br#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#.to_vec(),
         })
     });
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let snapshot = settings_request(&mut p, &h, serde_json::json!({"action":"load"}));
     settings_request(
         &mut p,
@@ -1617,7 +1617,7 @@ fn ui_language_is_independent_of_generated_message_language() {
     let h = setup();
     h.set_locale("en");
     set_global("language", r#""zh""#);
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let reply = frame(&mut p, &h, serde_json::json!({"type":"ready"}));
     assert_eq!(reply["state"]["locale"], "en");
     assert_eq!(reply["state"]["translations"]["设置"], "Settings");
@@ -1644,7 +1644,7 @@ fn validated_settings_cannot_save_after_cancel_or_with_a_different_key() {
                     .to_vec(),
             })
         });
-        let mut p = GitCommitTool::default();
+        let mut p = GitCommitAuto::default();
         let snapshot = settings_request(&mut p, &h, serde_json::json!({"action":"load"}));
         let before = h.storage();
         settings_request(
@@ -1689,7 +1689,7 @@ fn settings_clients_in_one_project_do_not_cancel_each_others_validation() {
             body: br#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#.to_vec(),
         })
     });
-    let mut p = GitCommitTool::default();
+    let mut p = GitCommitAuto::default();
     let snapshot = settings_request(&mut p, &h, serde_json::json!({"action":"load"}));
     settings_request(
         &mut p,

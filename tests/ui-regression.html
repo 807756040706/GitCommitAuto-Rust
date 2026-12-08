@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh"><meta charset="utf-8"><title>GitCommitTool UI regression</title>
+<html lang="zh"><meta charset="utf-8"><title>GitCommitAuto UI regression</title>
 <style>body{font:14px system-ui}iframe{width:340px;height:760px;border:1px solid #ddd}pre{white-space:pre-wrap}</style>
 <pre id="result">Running…</pre><iframe title="实际插件面板测试"></iframe>
 <script>
@@ -37,7 +37,7 @@ function bridge(initialError) {
 (async()=>{
   const result=document.getElementById('result'), iframe=document.querySelector('iframe');
   const panel=(await (await fetch('../ui/panel.html', {cache:'no-store'})).text()).replaceAll('__PROJECT_KEY__','test-project')
-    .replace('__AI_ICON__',await (await fetch('../assets/icons/commit-tool-vector.svg')).text());
+    .replace('__AI_ICON__',await (await fetch('../assets/icons/commit-auto-vector.svg')).text());
   const check=(ok,message)=>{if(!ok)throw Error(message);};
   const wait=async(fn)=>{const until=Date.now()+2500;while(!fn()){if(Date.now()>until)throw Error('condition timed out');await new Promise(r=>setTimeout(r,10));}};
   async function boot(initialError=false){

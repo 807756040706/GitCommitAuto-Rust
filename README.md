@@ -2,7 +2,7 @@
 
 [简体中文](#zh-cn) · [繁體中文](#zh-tw) · [English](#en) · [한국어](#ko) · [Français](#fr) · [Polski](#pl) · [Português](#pt-br) · [Español](#es) · [Türkçe](#tr) · [Русский](#ru)
 
-[Download](https://github.com/807756040706/GitCommitTool-Rust/releases) · [Development, permissions & compatibility](https://github.com/807756040706/GitCommitTool-Rust/blob/main/docs/开发说明.md) · [IDEA edition](https://plugins.jetbrains.com/plugin/31997-git-commit-auto)
+[Download](https://github.com/807756040706/GitCommitAuto-Rust/releases) · [Development, permissions & compatibility](https://github.com/807756040706/GitCommitAuto-Rust/blob/main/docs/开发说明.md) · [IDEA edition](https://plugins.jetbrains.com/plugin/31997-git-commit-auto)
 
 <a id="zh-cn"></a>
 

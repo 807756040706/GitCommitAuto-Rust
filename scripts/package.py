@@ -32,7 +32,7 @@ files = {
     "docs/适配验证.md": ROOT / "docs/适配验证.md",
     "LICENSE": ROOT / "LICENSE",
     "NOTICE": ROOT / "NOTICE",
-    "assets/icons/commit-tool-vector.svg": ROOT / "assets/icons/commit-tool-vector.svg",
+    "assets/icons/commit-auto-vector.svg": ROOT / "assets/icons/commit-auto-vector.svg",
     "OPENIDEA-SDK-LICENSE": sdk / "LICENSE",
 }
 files.update({str(path.relative_to(ROOT)): path for path in (ROOT / "locales").glob("*.json")})

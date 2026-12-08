@@ -17,7 +17,7 @@ use providers::Transport;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-const VIEW: &str = "commit-tool";
+const VIEW: &str = "commit-auto";
 // Official SDK timer minimum; each tick drains real received SSE chunks.
 const STREAM_INTERVAL_MS: u32 = 250;
 
@@ -119,7 +119,7 @@ struct SettingsTest {
 }
 
 #[derive(Default)]
-pub struct GitCommitTool {
+pub struct GitCommitAuto {
     running: HashMap<String, Running>,
     statuses: HashMap<String, String>,
     observed_selection: HashMap<String, (String, bool)>,
@@ -188,7 +188,7 @@ fn auto_generate(ctx: &Invocation) -> bool {
     ctx.project().is_some() && settings::boolean("autoGenerate").unwrap_or(false)
 }
 
-impl GitCommitTool {
+impl GitCommitAuto {
     fn test_connection(&mut self, ctx: &Invocation) -> Result<(), Error> {
         let backend = "api";
         let config = configuration(backend, ctx)?;
@@ -317,7 +317,7 @@ fn apply_saved_with_tag(state: &mut ProjectState, merge_tag: bool) -> Result<(),
     Ok(())
 }
 
-impl GitCommitTool {
+impl GitCommitAuto {
     fn status(&mut self, key: &str, text: impl Into<String>) {
         self.statuses.insert(key.into(), text.into());
         host::refresh_view(VIEW);
@@ -746,7 +746,7 @@ impl GitCommitTool {
     }
 }
 
-impl Plugin for GitCommitTool {
+impl Plugin for GitCommitAuto {
     fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
         host::subscribe(EventKind::SettingsChanged)?;
         host::subscribe(EventKind::ProjectClosed)?;
@@ -978,7 +978,7 @@ impl Plugin for GitCommitTool {
     }
 }
 
-impl GitCommitTool {
+impl GitCommitAuto {
     fn send_snapshot(
         &mut self,
         ctx: &Invocation,
@@ -1080,7 +1080,7 @@ impl GitCommitTool {
     }
 }
 
-impl Views for GitCommitTool {
+impl Views for GitCommitAuto {
     fn render(
         &mut self,
         _view: &str,
@@ -1166,7 +1166,7 @@ impl Views for GitCommitTool {
     }
 }
 
-impl openidea_plugin::commit::CommitChecks for GitCommitTool {
+impl openidea_plugin::commit::CommitChecks for GitCommitAuto {
     fn check(
         &mut self,
         _check: &str,
@@ -1187,7 +1187,7 @@ impl openidea_plugin::commit::CommitChecks for GitCommitTool {
     }
 }
 
-register_plugin!(GitCommitTool, views, commit_checks);
+register_plugin!(GitCommitAuto, views, commit_checks);
 
 #[cfg(test)]
 mod integration_tests;

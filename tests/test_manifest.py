@@ -27,7 +27,7 @@ class ManifestContract(unittest.TestCase):
     def test_commit_toolbar_uses_registered_view_icon(self):
         manifest = tomllib.loads((ROOT / 'plugin.toml').read_text())
         commands = {c['id']: c for c in manifest['contributes']['commands']}
-        view = next(v for v in manifest['contributes']['views'] if v['id'] == 'commit-tool')
+        view = next(v for v in manifest['contributes']['views'] if v['id'] == 'commit-auto')
         self.assertTrue((ROOT / view['icon']).is_file())
         # uiPoints.tsx snapshots action.icon into commitMessage. An SVG command
         # is updated asynchronously by corePoints.tsx, after that snapshot.

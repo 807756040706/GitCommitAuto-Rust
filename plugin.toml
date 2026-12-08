@@ -1,6 +1,6 @@
 id = "zhanghl.git-commit-tool"
 name = "Git Commit Auto"
-version = "0.2.3"
+version = "0.2.4"
 description = "自定义 API 提交信息生成，项目独立迭代标签，草稿保护。"
 authors = ["zhanghl"]
 license = "MIT"

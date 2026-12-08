@@ -315,7 +315,7 @@ impl GitCommitTool {
             save(&key, &state)?;
             self.status(
                 &key,
-                "变更和配置未变化，已复用上次结果；需要新结果可点击重新生成",
+                "变更和配置未变化，已复用上次结果；需要新结果可在插件面板点击“生成 Commit 信息”",
             );
             generation_status("已复用结果", "提交消息已准备好", false);
             return Ok(());
@@ -646,10 +646,10 @@ impl GitCommitTool {
                 self.status(&key, "已复制提交信息");
                 Ok(())
             }
-            "apply" => {
+            "apply" | "apply-body" => {
                 let (_, key) = project_key(ctx)?;
                 let mut state = load(&key)?;
-                apply_saved(&mut state)?;
+                apply_saved_with_tag(&mut state, id == "apply" && merge_tag_enabled())?;
                 save(&key, &state)?;
                 self.status(&key, "已填入提交信息");
                 Ok(())
@@ -925,7 +925,9 @@ impl GitCommitTool {
                 self.handle(VIEW, ViewEvent::Field(field, value), ctx)
             }
             ui::Event::Action { action } => match action.as_str() {
-                "generate" | "regenerate" | "cancel" | "copy" | "copy-body" | "apply"
+                // The single explicit panel button always requests a fresh result.
+                "generate" => self.generate(ctx, true),
+                "regenerate" | "cancel" | "copy" | "copy-body" | "apply" | "apply-body"
                 | "detect" | "delete" | "clear" | "settings" => self.action(&action, ctx),
                 _ => Err("无效面板操作".into()),
             },
@@ -934,6 +936,21 @@ impl GitCommitTool {
                 state.add_tag(&value)?;
                 save(&key, &state)?;
                 self.sync_tag(&key, &mut state);
+                Ok(())
+            }
+            ui::Event::DeleteTag { value } => {
+                let mut state = load(&key)?;
+                if !state.tags.contains(&value) {
+                    return Err("标签已变化，请检查后重试".into());
+                }
+                if host::confirm("删除迭代标签", &format!("删除「{value}」？"))? {
+                    state.tags.retain(|tag| tag != &value);
+                    if state.selected == value {
+                        state.selected.clear();
+                    }
+                    save(&key, &state)?;
+                    self.sync_tag(&key, &mut state);
+                }
                 Ok(())
             }
         }

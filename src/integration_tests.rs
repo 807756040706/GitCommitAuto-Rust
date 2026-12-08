@@ -66,6 +66,90 @@ fn frame(p: &mut GitCommitTool, h: &MockHost, event: serde_json::Value) -> serde
 }
 
 #[test]
+fn panel_explicit_generation_requests_fresh_output_on_unchanged_diff() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    for expected in 1..=2 {
+        let reply = frame(
+            &mut p,
+            &h,
+            serde_json::json!({"type":"action","action":"generate"}),
+        );
+        assert!(reply["error"].is_null());
+        p.tick(&key).unwrap();
+        assert_eq!(h.requests().len(), expected);
+    }
+}
+
+#[test]
+fn row_delete_targets_clicked_tag_even_after_selection_changes() {
+    let h = setup();
+    let mut p = GitCommitTool::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    let mut state = load(&key).unwrap();
+    state.tags = vec!["A".into(), "B".into()];
+    state.selected = "B".into();
+    save(&key, &state).unwrap();
+    h.answer_next_prompt(Some(&[]));
+    let reply = frame(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"deleteTag","value":"A"}),
+    );
+    assert!(reply["error"].is_null());
+    assert_eq!(load(&key).unwrap().tags, ["B"]);
+    assert_eq!(load(&key).unwrap().selected, "B");
+    let reply = frame(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"deleteTag","value":"A"}),
+    );
+    assert!(reply["error"].as_str().unwrap().contains("标签已变化"));
+    h.answer_next_prompt(None);
+    frame(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"deleteTag","value":"B"}),
+    );
+    assert_eq!(load(&key).unwrap().tags, ["B"]);
+}
+
+#[test]
+fn panel_body_submit_omits_tag_and_keeps_draft_protection() {
+    let h = setup();
+    h.set_setting("commitListenerMergeTag", "true");
+    let ctx = h.invocation();
+    let (_, key) = project_key(&ctx).unwrap();
+    let mut p = GitCommitTool::default();
+    p.generate(&ctx, false).unwrap();
+    p.tick(&key).unwrap();
+    let mut state = load(&key).unwrap();
+    state.add_tag("界面验收").unwrap();
+    save(&key, &state).unwrap();
+    for (action, expected) in [
+        ("apply-body", "feat: update"),
+        ("apply", "[界面验收] feat: update"),
+    ] {
+        let result = frame(
+            &mut p,
+            &h,
+            serde_json::json!({"type":"action", "action":action}),
+        );
+        assert!(result["error"].is_null(), "{result}");
+        assert_eq!(h.commit_draft().unwrap().message, expected);
+    }
+    h.edit_commit_message("用户手工修改");
+    let result = frame(
+        &mut p,
+        &h,
+        serde_json::json!({"type":"action", "action":"apply-body"}),
+    );
+    assert!(result["error"].as_str().unwrap().contains("未覆盖"));
+    assert_eq!(h.commit_draft().unwrap().message, "用户手工修改");
+}
+
+#[test]
 fn frame_edits_and_adds_tags_then_uses_existing_draft_protection() {
     let h = setup();
     let mut p = GitCommitTool::default();

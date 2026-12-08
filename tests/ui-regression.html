@@ -23,9 +23,11 @@ function bridge(initialError) {
       realTimer(()=>{
         const e=r.event, s=h.state;
         if(initialError){initialError=false;h.emit({id:r.id,client:r.client,state:null,error:'first ready failed'});return;}
-        if(e.type==='field')s[e.field]=e.value;
+        if(e.type==='field')s[e.field==='tag'?'selected':e.field]=e.value;
+        if(e.type==='addTag'){if(!s.tags.includes(e.value))s.tags.push(e.value);s.selected=e.value;}
+        if(e.type==='deleteTag'){s.tags=s.tags.filter(t=>t!==e.value);if(s.selected===e.value)s.selected='';}
         if(e.type==='action'&&e.action==='cancel')s.busy=false;
-        if(e.type==='action'&&e.action==='apply')h.applied=s.body;
+        if(e.type==='action'&&['apply','apply-body'].includes(e.action))h.applied=e.action==='apply'&&s.mergeTag&&s.selected?`[${s.selected}] ${s.body}`:s.body;
         s.preview=s.body?`[${s.selected}] ${s.body}`:'';
         h.emit({id:r.id,client:r.client});
       }, h.delay);
@@ -34,7 +36,7 @@ function bridge(initialError) {
 }
 (async()=>{
   const result=document.getElementById('result'), iframe=document.querySelector('iframe');
-  const panel=(await (await fetch('../ui/panel.html')).text()).replaceAll('__PROJECT_KEY__','test-project')
+  const panel=(await (await fetch('../ui/panel.html', {cache:'no-store'})).text()).replaceAll('__PROJECT_KEY__','test-project')
     .replace('__AI_ICON__',await (await fetch('../assets/icons/commit-tool-vector.svg')).text());
   const check=(ok,message)=>{if(!ok)throw Error(message);};
   const wait=async(fn)=>{const until=Date.now()+2500;while(!fn()){if(Date.now()>until)throw Error('condition timed out');await new Promise(r=>setTimeout(r,10));}};
@@ -44,13 +46,46 @@ function bridge(initialError) {
     const w=iframe.contentWindow;await wait(()=>w.document.getElementById('status').textContent===(initialError?'first ready failed':'ready'));return w;
   }
   let w=await boot(), h=w.testHost, d=w.document;
+  // Ordinary actions must not dim the entire panel or disturb the editor.
+  h.delay=80;
+  const stableBody=d.getElementById('body'), stableTag=d.querySelector('#tags input');
+  const copy=d.querySelector('[data-action=copy-body]');copy.focus();copy.click();
+  check(!d.getElementById('add').disabled && !stableTag.disabled,'copy dims unrelated panel controls');
+  await wait(()=>h.calls.some(r=>r.event.action==='copy-body') && copy.getAttribute('aria-disabled')!=='true');
+  check(d.getElementById('body')===stableBody && d.querySelector('#tags input')===stableTag,'action rebuilt panel nodes');
+  check(d.activeElement===copy,'copy lost keyboard focus');h.delay=5;
   check(!d.getElementById('backend'),'panel still has a backend switch');
   check(d.querySelectorAll('#tags input').length===1 && !d.getElementById('tags').textContent.includes('不添加标签'),'panel still has a no-tag option');
   h.state.mergeTag=false;h.emit();h.input('docs: no tag');check(d.getElementById('preview').value==='docs: no tag','global merge switch ignored');
   h.state.mergeTag=true;h.emit();
   h.input('docs: click once');d.querySelector('[data-action=apply]').click();
-  await wait(()=>h.applied==='docs: click once');
-  const passed=['save before one-click apply'];
+  await wait(()=>h.applied==='[验收] docs: click once' && d.querySelector('[data-action=apply]').getAttribute('aria-disabled')==='false');
+  const passed=['ordinary actions retain controls, nodes and focus','save before one-click apply'];
+  check([...d.querySelectorAll('legend')].map(e=>e.textContent).join('|')==='标签|不拼接标签|拼接标签','IDEA section titles differ');
+  check(d.querySelector('[data-action=apply-body]').textContent==='提交' && d.querySelector('[data-action=apply]').textContent==='提交','submit labels differ');
+  check(!d.querySelector('[data-action=regenerate]') && !d.querySelector('.tag-tools'),'extra toolbar controls remain');
+  d.querySelector('[data-action=apply-body]').click();await wait(()=>h.applied==='docs: click once' && d.querySelector('[data-action=apply-body]').getAttribute('aria-disabled')==='false');
+  const firstRow=d.querySelector('.tag');d.getElementById('new-tag').value='第二个标签';d.getElementById('add').click();
+  await wait(()=>d.querySelectorAll('.tag').length===2 && d.getElementById('add').getAttribute('aria-disabled')==='false');
+  check(d.querySelector('.tag')===firstRow,'adding a tag recreated existing rows');
+  h.input('docs: dirty before delete');h.delay=50;
+  d.querySelector('.tag.selected button').click();h.state.selected='验收';h.emit();
+  await wait(()=>d.querySelectorAll('.tag').length===1 && d.getElementById('add').getAttribute('aria-disabled')==='false');h.delay=5;
+  check(h.calls.some(r=>r.event.type==='deleteTag'&&r.event.value==='第二个标签'),'row delete lost its target during a slow save');
+  check(d.querySelector('.tag')===firstRow,'deleting a tag recreated surviving rows');
+  passed.push('IDEA sections, distinct submit actions and stable tag rows');
+  h.state.body=Array.from({length:80},(_,i)=>`line ${i}`).join('\n');h.state.preview=`[${h.state.selected}] ${h.state.body}`;h.emit();
+  const area=d.getElementById('preview');area.scrollTop=180;area.setSelectionRange(5,12);
+  const top=area.scrollTop, height=d.getElementById('sections').getBoundingClientRect().height;
+  h.state.status='标签已保存；提交消息未同步：草稿已修改';h.emit();
+  check(d.getElementById('status').classList.contains('visible'),'host warning was hidden');
+  check(d.getElementById('sections').getBoundingClientRect().height===height,'status shifted panel layout');
+  d.querySelector('[data-action=copy-body]').click();await wait(()=>d.querySelector('[data-action=copy-body]').getAttribute('aria-disabled')==='false');
+  check(area.scrollTop===top&&area.selectionStart===5&&area.selectionEnd===12,'unchanged reply reset preview scroll or selection');
+  d.getElementById('status').classList.remove('visible');
+  d.querySelector('[data-action=copy-body]').click();await wait(()=>d.querySelector('[data-action=copy-body]').getAttribute('aria-disabled')==='false');
+  check(d.getElementById('status').classList.contains('visible'),'repeated action did not show the same host warning again');
+  passed.push('visible and repeatable host warning without layout shift; copy preserves scroll and selection');
   h.delay=40;h.input('docs: first');await wait(()=>h.calls.some(r=>r.event.value==='docs: first'));
   h.input('docs: newer\n\n');await wait(()=>h.state.body==='docs: newer\n\n'&&!d.getElementById('add').disabled);
   check(d.getElementById('body').value==='docs: newer\n\n','new input or trailing newlines lost');passed.push('slow save preserves newer input and whitespace');
@@ -67,8 +102,8 @@ function bridge(initialError) {
   h.drop=true;const callCount=h.calls.length;d.querySelector('[data-action=apply]').click();
   await wait(()=>h.calls.length>callCount);const r=h.calls.at(-1);
   h.emit({id:r.id,client:'another-frame'});
-  check(d.getElementById('add').disabled,'foreign frame completed request');
-  h.emit({id:r.id,client:r.client,error:'snapshot failed',state:null});await wait(()=>!d.getElementById('add').disabled);
+  check(d.querySelector('[data-action=apply]').getAttribute('aria-disabled')==='true','foreign frame completed request');
+  h.emit({id:r.id,client:r.client,error:'snapshot failed',state:null});await wait(()=>d.querySelector('[data-action=apply]').getAttribute('aria-disabled')==='false');
   check(d.getElementById('status').textContent==='snapshot failed','error-only reply missing');passed.push('frame correlation and snapshot failure reply');
   d.querySelector('[data-action=apply]').click();await wait(()=>!d.getElementById('reconnect').hidden&&!d.getElementById('reconnect').disabled);
   h.drop=false;d.getElementById('reconnect').click();await wait(()=>d.getElementById('reconnect').hidden);passed.push('missing reply timeout and explicit reconnection');

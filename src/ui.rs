@@ -18,6 +18,7 @@ pub enum Event {
     Action { action: String },
     Field { field: String, value: String },
     AddTag { value: String },
+    DeleteTag { value: String },
 }
 
 pub fn parse(text: &str) -> Result<Request, Error> {
@@ -34,12 +35,7 @@ pub fn parse(text: &str) -> Result<Request, Error> {
 }
 
 pub fn document(project: &str) -> String {
-    // Only a locally computed SHA-256 key and a bundled static SVG enter HTML.
+    // Only a locally computed SHA-256 key enters HTML.
     // Branch names, tags and generated text travel as JSON, never as markup.
-    include_str!("../ui/panel.html")
-        .replace("__PROJECT_KEY__", project)
-        .replace(
-            "__AI_ICON__",
-            include_str!("../assets/icons/commit-tool-vector.svg"),
-        )
+    include_str!("../ui/panel.html").replace("__PROJECT_KEY__", project)
 }

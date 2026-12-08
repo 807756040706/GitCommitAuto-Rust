@@ -763,6 +763,13 @@ impl Plugin for GitCommitAuto {
         arg: Option<&str>,
     ) -> Result<Option<String>, Error> {
         self.settings_dialog.sweep();
+        if id == "authorize-api" {
+            settings::authorize_endpoint(
+                arg.filter(|s| s.len() <= 2048)
+                    .ok_or("请从设置校验通知中允许 API 连接")?,
+            )?;
+            return Ok(None);
+        }
         if id == "test-connection" && arg.is_some() {
             #[derive(serde::Deserialize)]
             #[serde(rename_all = "camelCase", deny_unknown_fields)]

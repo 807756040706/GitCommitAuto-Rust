@@ -21,6 +21,7 @@ class ManifestContract(unittest.TestCase):
         self.assertTrue((ROOT / dialog['web']).is_file())
         secrets = [x['name'] for x in manifest['contributes']['secrets']]
         self.assertEqual(len(secrets), len(set(secrets)))
+        self.assertEqual(secrets, [f"key-{i:03}" for i in range(16)])
         self.assertFalse(any('*' in name for name in secrets))
         self.assertNotIn('process:codex', manifest['capabilities']['optional'])
 

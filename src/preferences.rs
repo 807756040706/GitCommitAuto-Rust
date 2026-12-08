@@ -3,6 +3,8 @@ use crate::domain::{Config, validate_endpoint};
 use openidea_plugin::{Error, host};
 use serde::{Deserialize, Serialize};
 
+pub const MAX_PROFILES: usize = 8;
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct NamedProfile {
@@ -20,8 +22,8 @@ pub fn named_profiles() -> Result<Vec<NamedProfile>, Error> {
     }
     let profiles: Vec<NamedProfile> = serde_json::from_str(&raw)
         .map_err(|_| Error::Invalid("API 配置无法识别，原数据未修改".into()))?;
-    if profiles.len() > 128 {
-        return Err("最多保存 128 个 API 配置".into());
+    if profiles.len() > MAX_PROFILES {
+        return Err("最多保存 8 个 API 配置".into());
     }
     let mut ids = std::collections::HashSet::new();
     for p in &profiles {

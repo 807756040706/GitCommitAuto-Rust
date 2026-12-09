@@ -17,6 +17,8 @@ struct Receipt {
     reflog: Option<(usize, String)>,
     #[serde(default)]
     captured_at: u64,
+    #[serde(default)]
+    preview_cleared: bool,
 }
 
 pub fn capture(draft: &CommitDraft, ctx: &Invocation) -> Result<(), Error> {
@@ -48,6 +50,7 @@ pub fn capture(draft: &CommitDraft, ctx: &Invocation) -> Result<(), Error> {
         amend: draft.amend,
         branch: project.vcs_status()?.and_then(|s| s.branch),
         captured_at: now(),
+        preview_cleared: false,
         reflog: project
             .read_bytes(".git/logs/HEAD")
             .ok()
@@ -66,7 +69,7 @@ pub fn finish(ctx: &Invocation) -> Result<bool, Error> {
     let Some(raw_receipt) = host::storage::get(&receipt_key)? else {
         return Ok(false);
     };
-    let receipt: Receipt =
+    let mut receipt: Receipt =
         serde_json::from_str(&raw_receipt).map_err(|_| Error::Invalid("提交回执无效".into()))?;
     if now()
         .checked_sub(receipt.captured_at)
@@ -115,25 +118,31 @@ pub fn finish(ctx: &Invocation) -> Result<bool, Error> {
         host::storage::delete(&receipt_key)?;
         return Ok(false);
     }
-    let Some(draft) = host::pending_commit()? else {
-        return Ok(false);
-    };
-    if draft.amend != receipt.amend
-        || (!draft.message.trim().is_empty() && draft.message.trim() != receipt.message)
-    {
-        host::storage::delete(&receipt_key)?;
-        return Ok(false);
+    // Commit success is proven above, independently of the remaining checked
+    // files. The host may select uncommitted/new files immediately after commit.
+    // Native text and this result are cleared independently; newer user text
+    // never prevents removal of the old plugin preview.
+    let native = (|| {
+        let draft = host::pending_commit()?.ok_or(Error::Stale)?;
+        if draft.message.trim() == receipt.message && (!draft.amend || receipt.amend) {
+            host::set_commit_message(draft.revision, "")?;
+        }
+        Ok::<(), Error>(())
+    })();
+    if !receipt.preview_cleared {
+        crate::save(&key, &crate::domain::ProjectState::fresh())?;
+        receipt.preview_cleared = true;
+        receipt.digest = crate::domain::hash(&host::storage::get(&key)?.ok_or(Error::Stale)?);
+        // A transient native write failure may retry without clearing a newer
+        // generated result. Persist the identity of the now-empty preview.
+        host::storage::set(
+            &receipt_key,
+            &serde_json::to_string(&receipt).map_err(|_| Error::Invalid("提交回执无效".into()))?,
+        )?;
+        host::refresh_view(crate::VIEW);
     }
-    // VCS events can arrive before the frontend has refreshed the selection.
-    if !draft.changes.is_empty() {
-        return Ok(false);
-    }
-    if !draft.message.is_empty() {
-        host::set_commit_message(draft.revision, "")?;
-    }
-    crate::save(&key, &crate::domain::ProjectState::fresh())?;
+    native?;
     host::storage::delete(&receipt_key)?;
-    host::refresh_view(crate::VIEW);
     Ok(true)
 }
 

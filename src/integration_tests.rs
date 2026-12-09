@@ -113,7 +113,7 @@ fn row_delete_targets_clicked_tag_even_after_selection_changes() {
 }
 
 #[test]
-fn panel_body_submit_omits_tag_and_keeps_draft_protection() {
+fn panel_body_submit_omits_tag_and_explicitly_overwrites_native_text() {
     let h = setup();
     set_global("commitListenerMergeTag", "true");
     let ctx = h.invocation();
@@ -143,12 +143,12 @@ fn panel_body_submit_omits_tag_and_keeps_draft_protection() {
         &h,
         serde_json::json!({"type":"action", "action":"apply-body"}),
     );
-    assert!(result["error"].as_str().unwrap().contains("未覆盖"));
-    assert_eq!(h.commit_draft().unwrap().message, "用户手工修改");
+    assert!(result["error"].is_null());
+    assert_eq!(h.commit_draft().unwrap().message, "feat: update");
 }
 
 #[test]
-fn frame_edits_and_adds_tags_then_uses_existing_draft_protection() {
+fn panel_rejects_body_edits_and_explicit_submit_replaces_native_draft() {
     let h = setup();
     let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
@@ -166,15 +166,16 @@ fn frame_edits_and_adds_tags_then_uses_existing_draft_protection() {
         &h,
         serde_json::json!({"type":"field","field":"body","value":"[不可信] docs: update UI"}),
     );
-    assert_eq!(edited["state"]["preview"], "[UI 验收] docs: update UI");
+    assert!(edited["error"].is_string());
+    assert_eq!(edited["state"]["preview"], "[UI 验收] feat: update");
     h.edit_commit_message("用户的新草稿");
     let applied = frame(
         &mut p,
         &h,
         serde_json::json!({"type":"action","action":"apply"}),
     );
-    assert!(applied["error"].as_str().unwrap().contains("未覆盖"));
-    assert_eq!(h.commit_draft().unwrap().message, "用户的新草稿");
+    assert!(applied["error"].is_null());
+    assert_eq!(h.commit_draft().unwrap().message, "[UI 验收] feat: update");
 }
 
 #[test]
@@ -228,6 +229,55 @@ fn frame_busy_guard_and_cancel_are_enforced_in_rust() {
 }
 
 #[test]
+fn rendering_saved_result_never_requires_a_pending_commit_or_changes_draft_state() {
+    let h = setup();
+    let ctx = h.invocation();
+    let (_, key) = project_key(&ctx).unwrap();
+    let mut state = load(&key).unwrap();
+    state.body = "feat: saved result".into();
+    state.baseline_message = state.message();
+    save(&key, &state).unwrap();
+    tag_store::write(&["新标签".into()], "新标签").unwrap();
+    let before = h.storage();
+    // The official host disallows pending_commit in render. No draft also
+    // makes any accidental read fail in the unmodified SDK mock.
+    h.set_commit_draft(None);
+    let mut p = GitCommitAuto::default();
+    assert!(matches!(
+        p.render(VIEW, None, &ctx).unwrap().body,
+        Body::Html(_)
+    ));
+    assert_eq!(h.storage(), before);
+    assert!(p.observed_selection.is_empty());
+    let data: serde_json::Value =
+        serde_json::from_str(&h.view_messages().last().unwrap().1).unwrap();
+    assert_eq!(data["state"]["body"], state.body);
+    assert_eq!(data["state"]["preview"], "[新标签] feat: saved result");
+}
+
+#[test]
+fn unavailable_native_draft_does_not_block_copy_or_settings() {
+    let h = setup();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    let mut state = load(&key).unwrap();
+    state.body = "feat: saved result".into();
+    state.baseline_message = state.message();
+    save(&key, &state).unwrap();
+    h.set_commit_draft(None);
+    let mut p = GitCommitAuto::default();
+    for action in ["copy-body", "settings"] {
+        let result = frame(
+            &mut p,
+            &h,
+            serde_json::json!({"type":"action","action":action}),
+        );
+        assert!(result["error"].is_null(), "{result}");
+        assert_eq!(result["state"]["body"], state.body);
+    }
+    assert_eq!(h.clipboard().as_deref(), Some("feat: saved result"));
+}
+
+#[test]
 fn frame_never_interpolates_generated_text_as_markup() {
     let h = setup();
     let ctx = h.invocation();
@@ -250,7 +300,7 @@ fn frame_never_interpolates_generated_text_as_markup() {
 }
 
 #[test]
-fn frame_keeps_editing_whitespace_and_echoes_only_the_request_client() {
+fn frame_rejects_body_mutations_and_echoes_only_the_request_client() {
     let h = setup();
     let mut p = GitCommitAuto::default();
     let result = frame(
@@ -259,8 +309,9 @@ fn frame_keeps_editing_whitespace_and_echoes_only_the_request_client() {
         serde_json::json!({"type":"field","field":"body","value":"feat: \n\n"}),
     );
     assert_eq!(result["client"], "test-frame");
-    assert_eq!(result["state"]["body"], "feat: \n\n");
-    assert_eq!(result["state"]["preview"], "[本次迭代] feat:");
+    assert!(result["error"].is_string());
+    assert_eq!(result["state"]["body"], "");
+    assert_eq!(result["state"]["preview"], "");
 }
 
 #[test]
@@ -355,7 +406,8 @@ fn changed_message_during_generation_is_preserved() {
     p.step(&key).unwrap();
     assert_eq!(h.commit_draft().unwrap().message, "用户正在编辑");
     assert_eq!(load(&key).unwrap().body, "feat: update");
-    assert!(p.action("apply", &ctx).is_err());
+    p.action("apply", &ctx).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "[本次迭代] feat: update");
 }
 
 #[test]
@@ -792,14 +844,16 @@ fn manual_generation_preview_copy_and_tag_changes_honor_global_merge_switch() {
     state.add_tag("Next iteration").unwrap();
     p.sync_tag(&key, &mut state);
     assert_eq!(h.commit_draft().unwrap().message, "feat: update");
-    p.frame_event(
-        ui::Event::Field {
-            field: "body".into(),
-            value: "[stale] feat: update".into(),
-        },
-        &h.invocation(),
-    )
-    .unwrap();
+    assert!(
+        p.frame_event(
+            ui::Event::Field {
+                field: "body".into(),
+                value: "[stale] feat: update".into(),
+            },
+            &h.invocation(),
+        )
+        .is_err()
+    );
     p.action("copy", &h.invocation()).unwrap();
     assert_eq!(h.clipboard().as_deref(), Some("feat: update"));
     p.action("apply", &h.invocation()).unwrap();
@@ -1314,8 +1368,12 @@ fn submit_fills_without_running_host_actions_or_changing_inclusion() {
         changes_hash(&before)
     );
     h.edit_commit_message("manual draft");
-    assert!(p.action("apply", &h.invocation()).is_err());
-    assert_eq!(h.commit_draft().unwrap().message, "manual draft");
+    p.action("apply", &h.invocation()).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "[本次迭代] feat: update");
+    assert_eq!(
+        changes_hash(&h.commit_draft().unwrap()),
+        changes_hash(&before)
+    );
 }
 
 #[test]
@@ -1328,11 +1386,14 @@ fn global_tag_refresh_updates_owned_commit_and_preview_without_touching_manual_t
     p.render(VIEW, None, &h.invocation()).unwrap();
     tag_store::write(&["新迭代".into(), "手工期间".into()], "新迭代").unwrap();
     p.render(VIEW, None, &h.invocation()).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "[本次迭代] feat: update");
+    frame(&mut p, &h, serde_json::json!({"type":"sync"}));
     assert_eq!(h.commit_draft().unwrap().message, "[新迭代] feat: update");
     assert_eq!(load(&key).unwrap().message(), "[新迭代] feat: update");
     h.edit_commit_message("manual draft");
     tag_store::write(&["新迭代".into(), "手工期间".into()], "手工期间").unwrap();
     p.render(VIEW, None, &h.invocation()).unwrap();
+    frame(&mut p, &h, serde_json::json!({"type":"sync"}));
     assert_eq!(h.commit_draft().unwrap().message, "manual draft");
     assert_eq!(load(&key).unwrap().message(), "[手工期间] feat: update");
 }
@@ -1412,6 +1473,87 @@ fn official_commit_event_clears_only_matching_checked_result() {
 }
 
 #[test]
+fn successful_commit_clears_result_even_when_other_changes_remain_selected() {
+    use openidea_plugin::commit::CommitChecks;
+    let h = setup();
+    let mut p = GitCommitAuto::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.generate(&h.invocation(), false).unwrap();
+    p.step(&key).unwrap();
+    let message = h.commit_draft().unwrap().message;
+    h.set_vcs_reads(vec![log_commit("old", "previous", &[])], "", vec![], None);
+    let before = "zero old Test <test@example.invalid> 100 +0000\tcommit: previous\n";
+    h.add_file_bytes(".git/logs/HEAD", before.as_bytes());
+    p.check("track-result", &h.commit_draft().unwrap(), &h.invocation())
+        .unwrap();
+    h.set_vcs_reads(
+        vec![log_commit("new", &message, &["old"])],
+        "",
+        vec![],
+        None,
+    );
+    h.add_file_bytes(
+        ".git/logs/HEAD",
+        format!("{before}old new Test <test@example.invalid> 101 +0000\tcommit: new\n").as_bytes(),
+    );
+    let mut draft = h.commit_draft().unwrap();
+    draft.changes[0].path = "/project/remaining.rs".into();
+    h.set_commit_draft(Some(draft.clone()));
+    p.handle_events(&[Event::VcsChanged("/project".into())], &h.invocation());
+    assert!(h.commit_draft().unwrap().message.is_empty());
+    assert!(load(&key).unwrap().body.is_empty());
+    assert_eq!(h.commit_draft().unwrap().changes, draft.changes);
+}
+
+#[test]
+fn native_cleanup_failure_does_not_block_preview_cleanup_and_can_retry() {
+    use openidea_plugin::commit::CommitChecks;
+    for newer_result in [false, true] {
+        let h = setup();
+        let mut p = GitCommitAuto::default();
+        let ctx = h.invocation();
+        let (_, key) = project_key(&ctx).unwrap();
+        p.generate(&ctx, false).unwrap();
+        p.step(&key).unwrap();
+        let message = h.commit_draft().unwrap().message;
+        h.set_vcs_reads(vec![log_commit("old", "previous", &[])], "", vec![], None);
+        let before = "zero old Test <test@example.invalid> 100 +0000\tcommit: previous\n";
+        h.add_file_bytes(".git/logs/HEAD", before.as_bytes());
+        p.check("track-result", &h.commit_draft().unwrap(), &ctx)
+            .unwrap();
+        h.set_vcs_reads(
+            vec![log_commit("new", &message, &["old"])],
+            "",
+            vec![],
+            None,
+        );
+        h.add_file_bytes(
+            ".git/logs/HEAD",
+            format!("{before}old new Test <test@example.invalid> 101 +0000\tcommit: new\n")
+                .as_bytes(),
+        );
+        let h = h.with_capabilities(&["project.read", "vcs.read", "storage", "events"]);
+        assert!(completion::finish(&ctx).is_err());
+        assert!(load(&key).unwrap().body.is_empty());
+        assert_eq!(h.commit_draft().unwrap().message, message);
+        if newer_result {
+            let mut state = load(&key).unwrap();
+            state.body = "feat: newer result".into();
+            save(&key, &state).unwrap();
+        }
+        let h =
+            h.with_capabilities(&["project.read", "vcs.read", "vcs.write", "storage", "events"]);
+        assert_eq!(completion::finish(&ctx).unwrap(), !newer_result);
+        if newer_result {
+            assert_eq!(load(&key).unwrap().body, "feat: newer result");
+            assert_eq!(h.commit_draft().unwrap().message, message);
+        } else {
+            assert!(h.commit_draft().unwrap().message.is_empty());
+        }
+    }
+}
+
+#[test]
 fn proven_commit_preserves_a_new_manual_draft() {
     use openidea_plugin::commit::CommitChecks;
     let h = setup();
@@ -1438,7 +1580,7 @@ fn proven_commit_preserves_a_new_manual_draft() {
     h.edit_commit_message("next manual draft");
     p.handle_events(&[Event::VcsChanged("/project".into())], &h.invocation());
     assert_eq!(h.commit_draft().unwrap().message, "next manual draft");
-    assert!(!load(&key).unwrap().body.is_empty());
+    assert!(load(&key).unwrap().body.is_empty());
 }
 
 #[test]

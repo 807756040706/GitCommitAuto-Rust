@@ -14,7 +14,7 @@ function bridge(initialError) {
     delay: 5, drop: false, calls: [], epoch: 'instance-1', serial: 0, applied: '',
     state: {branch:'feature/ui',mergeTag:true,tags:['验收'],selected:'验收',body:'docs: initial',preview:'[验收] docs: initial',busy:false,status:'ready'},
     emit(extra={}) { receive(JSON.stringify({project:'test-project',epoch:this.epoch,serial:++this.serial,state:this.state,...extra})); },
-    input(value) { const el=document.getElementById('body');el.value=value;el.dispatchEvent(new Event('input',{bubbles:true})); }
+    generated(value) { this.state.body=value;this.state.preview=this.state.mergeTag ? `[${this.state.selected}] ${value}` : value;this.emit(); }
   };
   const realInterval = window.setInterval;
   window.setInterval = (fn, ms, ...args) => ms === 5000 ? (testHost.syncNow = fn, 0) : realInterval(fn, ms, ...args);
@@ -60,11 +60,11 @@ function bridge(initialError) {
   check(d.activeElement===copy,'copy lost keyboard focus');h.delay=5;
   check(!d.getElementById('backend'),'panel still has a backend switch');
   check(d.querySelectorAll('#tags input').length===1 && !d.getElementById('tags').textContent.includes('不添加标签'),'panel still has a no-tag option');
-  h.state.mergeTag=false;h.emit();h.input('docs: no tag');check(d.getElementById('preview').value==='docs: no tag','global merge switch ignored');
+  h.state.mergeTag=false;h.emit();h.generated('docs: no tag');check(d.getElementById('preview').value==='docs: no tag','global merge switch ignored');
   h.state.mergeTag=true;h.emit();
-  h.input('docs: click once');d.querySelector('[data-action=apply]').click();
+  h.generated('docs: click once');d.querySelector('[data-action=apply]').click();
   await wait(()=>h.applied==='[验收] docs: click once' && d.querySelector('[data-action=apply]').getAttribute('aria-disabled')==='false');
-  const passed=['ordinary actions retain controls, nodes and focus','save before one-click apply'];
+  const passed=['ordinary actions retain controls, nodes and focus','read-only generated message is applied in one click'];
   check([...d.querySelectorAll('legend')].map(e=>e.textContent).join('|')==='标签|不拼接标签|拼接标签','IDEA section titles differ');
   check(d.querySelector('[data-action=apply-body]').textContent==='提交' && d.querySelector('[data-action=apply]').textContent==='提交','submit labels differ');
   check(!d.querySelector('[data-action=regenerate]') && !d.querySelector('.tag-tools'),'extra toolbar controls remain');
@@ -72,7 +72,7 @@ function bridge(initialError) {
   const firstRow=d.querySelector('.tag');d.getElementById('new-tag').value='第二个标签';d.getElementById('add').click();
   await wait(()=>d.querySelectorAll('.tag').length===2 && d.getElementById('add').getAttribute('aria-disabled')==='false');
   check(d.querySelector('.tag')===firstRow,'adding a tag recreated existing rows');
-  h.input('docs: dirty before delete');h.delay=50;
+  h.generated('docs: dirty before delete');h.delay=50;
   d.querySelector('.tag.selected button').click();
   check(!d.getElementById('delete-confirm').hidden,'delete confirmation missing');
   d.getElementById('delete-no').click();
@@ -119,11 +119,22 @@ function bridge(initialError) {
   d.querySelector('[data-action=copy-body]').click();await wait(()=>d.querySelector('[data-action=copy-body]').getAttribute('aria-disabled')==='false');
   check(d.getElementById('status').classList.contains('visible'),'repeated action did not show the same host warning again');
   passed.push('visible and repeatable host warning without layout shift; copy preserves scroll and selection');
-  h.delay=40;h.input('docs: first');await wait(()=>h.calls.some(r=>r.event.value==='docs: first'));
-  h.input('docs: newer\n\n');await wait(()=>h.state.body==='docs: newer\n\n'&&!d.getElementById('add').disabled);
-  check(d.getElementById('body').value==='docs: newer\n\n','new input or trailing newlines lost');passed.push('slow save preserves newer input and whitespace');
-  h.input('x'.repeat(230000));await wait(()=>d.getElementById('status').textContent.includes('32 KiB'));
-  check(!d.getElementById('add').disabled,'oversize locks UI');h.input('docs: recover');await wait(()=>h.state.body==='docs: recover');passed.push('oversize rejection is recoverable');
+  check(d.getElementById('body').readOnly && d.getElementById('preview').readOnly,'generated areas must be read-only');
+  const noEditBefore=h.calls.length;
+  d.getElementById('body').value='injected edit';
+  d.getElementById('body').dispatchEvent(new w.Event('input',{bubbles:true}));
+  await new Promise(r=>setTimeout(r,350));
+  check(!h.calls.slice(noEditBefore).some(r=>r.event.field==='body'),'read-only body sent a mutation');
+  h.generated('docs: next generated result\n\n');
+  check(d.getElementById('body').value==='docs: next generated result\n\n','host output or whitespace lost');
+  check(d.getElementById('body').readOnly,'host reply enabled body editing');
+  passed.push('read-only output rejects edit events and still accepts host output');
+  d.getElementById('new-tag').value='x'.repeat(40000);d.getElementById('add').click();
+  await wait(()=>d.getElementById('status').textContent.includes('32 KiB'));
+  check(!d.getElementById('add').disabled,'oversize tag locks UI');
+  d.getElementById('new-tag').value='recover';d.getElementById('add').click();
+  await wait(()=>h.state.tags.includes('recover') && d.getElementById('add').getAttribute('aria-disabled')==='false');
+  passed.push('oversize tag rejection is recoverable');
   h.state.tags=['验收','A','B','C'];h.state.selected='验收';h.state.busy=true;h.emit();
   const before=h.calls.length;
   for(const tag of ['A','B','C','A','C']) d.querySelector(`input[value="${tag}"]`).click();

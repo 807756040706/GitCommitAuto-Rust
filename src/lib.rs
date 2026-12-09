@@ -312,14 +312,19 @@ fn current_draft() -> Result<CommitDraft, Error> {
 
 /// Only the original draft (or the message this plugin last wrote) may be replaced.
 fn apply_saved(state: &mut ProjectState) -> Result<(), Error> {
-    apply_saved_with_tag(state, merge_tag_enabled())
+    apply_saved_with_tag(state, merge_tag_enabled(), false)
 }
 
-fn apply_saved_with_tag(state: &mut ProjectState, merge_tag: bool) -> Result<(), Error> {
+fn apply_saved_with_tag(
+    state: &mut ProjectState,
+    merge_tag: bool,
+    explicit: bool,
+) -> Result<(), Error> {
     let draft = current_draft()?;
-    if state.changes_hash.is_empty()
-        || changes_hash(&draft) != state.changes_hash
-        || draft.message != state.baseline_message
+    if !explicit
+        && (state.changes_hash.is_empty()
+            || changes_hash(&draft) != state.changes_hash
+            || draft.message != state.baseline_message)
     {
         return Err(
             "提交内容或消息已变化，未覆盖当前草稿。请重新生成，或复制预览后手动填写".into(),
@@ -334,6 +339,7 @@ fn apply_saved_with_tag(state: &mut ProjectState, merge_tag: bool) -> Result<(),
         return Err("还没有可填入的提交信息".into());
     }
     host::set_commit_message(draft.revision, &message)?;
+    state.changes_hash = changes_hash(&draft);
     state.baseline_message = message;
     state.preview_only = false;
     Ok(())
@@ -837,7 +843,9 @@ impl GitCommitAuto {
                 if state.body.trim().is_empty() {
                     return Err("还没有可填入的提交信息".into());
                 }
-                apply_saved_with_tag(&mut state, id == "apply" && merge_tag_enabled())?;
+                // Clicking Submit explicitly replaces the whole current message.
+                // Automatic generation/tag sync still use draft ownership checks.
+                apply_saved_with_tag(&mut state, id == "apply" && merge_tag_enabled(), true)?;
                 self.observed_selection
                     .insert(key.clone(), (state.selected.clone(), merge_tag_enabled()));
                 save(&key, &state)?;
@@ -1105,7 +1113,8 @@ impl GitCommitAuto {
         error: Option<String>,
     ) -> Result<(), Error> {
         let (project, key) = project_key(ctx)?;
-        self.sync_cleared_draft(&key)?;
+        // Render also sends snapshots. It must never query or mutate the native
+        // Commit draft: the official host permits those APIs only in events/commands.
         let mut state = load(&key)?;
         current_backend(&mut state);
         let branch = project
@@ -1136,6 +1145,10 @@ impl GitCommitAuto {
 
     fn frame_event(&mut self, event: ui::Event, ctx: &Invocation) -> Result<(), Error> {
         let (_, key) = project_key(ctx)?;
+        // Native selection may be temporarily unavailable. Copy/settings/tag
+        // actions still work; generation and Submit enforce their own draft checks.
+        let _ = self.sync_cleared_draft(&key);
+        self.sync_global_selection(&key)?;
         if !matches!(event, ui::Event::Ready | ui::Event::Sync)
             && !matches!(&event, ui::Event::Action { action } if action == "cancel")
             && self.running.contains_key(&key)
@@ -1207,7 +1220,6 @@ impl Views for GitCommitAuto {
             )));
         };
         let _ = host::schedule(&format!("tag-sync-{key}"), 1000);
-        self.sync_global_selection(&key)?;
         self.send_snapshot(ctx, None, None)?;
         Ok(View::new(Body::Html(ui::document(&key))))
     }
@@ -1256,12 +1268,6 @@ impl Views for GitCommitAuto {
                 let mut state = load(&key)?;
                 match field.as_str() {
                     "tag" if state.tags.contains(&value) => state.selected = value,
-                    "body" if value.len() <= domain::MAX_MESSAGE => {
-                        // Preserve the editing buffer, including trailing spaces/newlines.
-                        // Only preview, copy and filling normalize the final message.
-                        state.body = value;
-                        state.request_hash.clear();
-                    }
                     _ => return Err("无效字段内容".into()),
                 }
                 current_backend(&mut state);

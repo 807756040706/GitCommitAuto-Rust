@@ -60,7 +60,7 @@
     <div class="splitter" role="separator" aria-orientation="horizontal" aria-label="调整标签区域高度" tabindex="0" data-split="0"></div>
     <fieldset><legend>不拼接标签</legend>
       <div class="row actions"><button data-action="generate" title="分析勾选变更，生成提交信息">生成 Commit 信息</button><button data-action="cancel" hidden>取消生成</button><span class="spacer"></span><button data-action="copy-body" title="复制不带标签的正文">复制</button><button data-action="apply-body" title="将不带标签的正文填入 Commit 窗口">提交</button></div>
-      <textarea id="body" aria-label="不拼接标签的提交信息" placeholder="生成后可在这里编辑提交信息" spellcheck="false"></textarea>
+      <textarea id="body" aria-label="不拼接标签的提交信息" placeholder="提交信息" readonly spellcheck="false"></textarea>
     </fieldset>
     <div class="splitter" role="separator" aria-orientation="horizontal" aria-label="调整预览区域高度" tabindex="0" data-split="1"></div>
     <fieldset><legend>拼接标签</legend>
@@ -100,7 +100,7 @@
   }
   const client = [...crypto.getRandomValues(new Uint32Array(4))].join('-');
   const $ = id => document.getElementById(id);
-  let state, epoch, serial = 0, nextId = 0, working = false, freezeEditor = false, dirty = false, editRevision = 0, saveTimer;
+  let state, epoch, serial = 0, nextId = 0, working = false;
   let tagSignature = '', lastError = '', statusText = '';
   let statusTimer;
   const tagRows = new Map();
@@ -130,9 +130,9 @@
     // One final tag choice is applied before dependent copy/submit actions.
     if (queuedTag !== undefined) {
       const tag = queuedTag; queuedTag = undefined;
-      transact(async () => { await flushBody(); await request({type:'field', field:'tag', value:tag}); });
+      transact(async () => { await request({type:'field', field:'tag', value:tag}); });
     } else if (deferred.length) {
-      const next = deferred.shift(); transact(next.work, next.freeze);
+      const next = deferred.shift(); transact(next.work);
     }
   }
   function request(event) {
@@ -149,11 +149,6 @@
       try { openidea.postMessage(JSON.stringify({ project, client, id, event })); }
       catch (e) { clearTimeout(timer); pending.delete(id); reject(e); }
     });
-  }
-  function preview() {
-    let body = $('body').value.trim();
-    while (/^\[[^\]\n]*\]/.test(body)) body = body.replace(/^\[[^\]\n]*\]\s*/, '');
-    setPreview(body && state?.mergeTag && state?.selected ? `[${state.selected}] ${body}` : body);
   }
   function setPreview(value) {
     const el = $('preview');
@@ -179,7 +174,7 @@
   function controls() {
     const locked = !state;
     for (const el of document.querySelectorAll('button, #new-tag, input[type=radio]')) setDisabled(el, locked);
-    $('body').readOnly = !state || state.busy || (working && freezeEditor);
+    $('body').readOnly = true;
     setDisabled($('reconnect'), working);
     if (!state) {
       announce(lastError || t('正在加载…'), !!lastError);
@@ -192,7 +187,7 @@
       if (a === 'generate' || a === 'regenerate') el.hidden = state.busy;
       if (['copy', 'copy-body', 'apply', 'apply-body'].includes(a)) setDisabled(el, locked || (!state.busy && !$('body').value.trim()));
     }
-    announce(lastError || (dirty ? t('正文尚未保存') : state.status), !!lastError);
+    announce(lastError || state.status, !!lastError);
   }
   function update(s) {
     translate(s);
@@ -232,9 +227,9 @@
     }
     if (deleteTarget && !s.tags.includes(deleteTarget)) closeDelete();
     showSelection();
-    // A slow response must never overwrite text typed after its request.
-    if (!dirty && $('body').value !== s.body) $('body').value = s.body;
-    if (dirty) preview(); else setPreview(s.preview);
+    // Generated output is read-only; native Commit edits never enter this state.
+    if ($('body').value !== s.body) $('body').value = s.body;
+    setPreview(s.preview);
     controls();
     queueMicrotask(scheduleDeferred);
   }
@@ -265,45 +260,31 @@
       serial = message.serial;
       // Streaming changes only the two editors; preserve all controls, focus and queued choices.
       state = {...state, body:message.stream.body, preview:message.stream.preview};
-      if (!dirty) {
-        if ($('body').value !== state.body) $('body').value = state.body;
-        setPreview(state.preview);
-      }
+      if ($('body').value !== state.body) $('body').value = state.body;
+      setPreview(state.preview);
     }
     if (message.client !== client) return;
     const waiter = pending.get(message.id);
     if (waiter) { clearTimeout(waiter.timer); pending.delete(message.id); message.error ? waiter.reject(new Error(message.error)) : waiter.resolve(message); }
   });
-  async function flushBody() {
-    clearTimeout(saveTimer);
-    while (dirty) {
-      const revision = editRevision;
-      await request({type:'field', field:'body', value:$('body').value});
-      if (revision === editRevision) { dirty = false; update(state); }
-    }
-  }
-  async function transact(work, freeze = true) {
+  async function transact(work) {
     if (working || state?.busy || actorBusy) {
       if (deferred.length >= 32) { announce(t('等待中的操作过多，请在生成完成后重试'), true, true); return; }
-      deferred.push({work, freeze});
+      deferred.push({work});
       announce(t('操作将在生成完成后执行'), false, true);
       return;
     }
-    working = true; freezeEditor = freeze; lastError = ''; controls();
+    working = true; lastError = ''; controls();
     try {
       await work();
       // A new user action can return the same warning after the previous toast expired.
-      if (state && !dirty) announce(state.status, false, true);
+      if (state) announce(state.status, false, true);
     } catch (e) { lastError = e.message; deferred.length = 0; queuedTag = undefined; }
     finally { working = false; if (state) update(state); else controls(); }
   }
-  $('body').addEventListener('input', () => {
-    dirty = true; editRevision++; preview(); controls(); clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => { if (!working) transact(flushBody, false); }, 300);
-  });
   function addTag() {
     const value = $('new-tag').value;
-    transact(async () => { await flushBody(); await request({type:'addTag', value}); if ($('new-tag').value === value) $('new-tag').value = ''; });
+    transact(async () => { await request({type:'addTag', value}); if ($('new-tag').value === value) $('new-tag').value = ''; });
   }
   $('add').addEventListener('click', addTag);
   $('new-tag').addEventListener('keydown', e => {
@@ -312,13 +293,12 @@
   $('delete-no').addEventListener('click', closeDelete);
   $('delete-yes').addEventListener('click', () => {
     const value = deleteTarget; closeDelete();
-    if (value !== undefined) transact(async () => { await flushBody(); await request({type:'deleteTag', value}); });
+    if (value !== undefined) transact(async () => { await request({type:'deleteTag', value}); });
   });
   $('reconnect').addEventListener('click', () => transact(async () => {
     await request({type:'sync'}); $('reconnect').hidden = true;
   }));
   for (const button of document.querySelectorAll('[data-action]')) button.addEventListener('click', () => transact(async () => {
-    if (button.dataset.action !== 'cancel') await flushBody();
     await request({type:'action', action:button.dataset.action});
     if (button.dataset.action.startsWith('copy')) {
       button.copyFeedback = true; button.textContent = t('已复制');

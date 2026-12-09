@@ -8,7 +8,7 @@
 
 ## 简体中文
 
-Git Commit Auto 是为 OpenIDEA 开发的 AI 提交信息生成与迭代标签管理插件。根据 Commit 面板中勾选的变更生成提交信息，在同一面板中编辑正文、预览标签前缀，并填入 Commit 窗口。
+Git Commit Auto 是为 OpenIDEA 开发的 AI 提交信息生成与迭代标签管理插件。根据 Commit 面板中勾选的变更生成提交信息，在同一面板中查看只读正文、预览标签前缀，并填入 Commit 窗口。
 
 - **按勾选变更生成**：只分析选中的文件和代码片段，默认提示词引导模型生成 Conventional Commits 格式的信息。
 - **实时流式输出**：随 API 返回内容持续显示结果，支持取消生成。
@@ -21,7 +21,7 @@ Git Commit Auto 是为 OpenIDEA 开发的 AI 提交信息生成与迭代标签�
 
 使用方法：安装插件后，从面板打开「设置」，新增 API 配置并点击「校验并保存」。在 Commit 面板勾选变更，生成并检查结果后填入提交信息。
 
-**「提交」按钮只填入信息。** Commit 窗口未打开时，请手动打开；实际提交与推送由你在 OpenIDEA 中完成。
+**「提交」按钮用所选正文或预览完整覆盖 Commit 消息，不执行 Git 提交。** Commit 中的手动修改不会回传到插件面板。 Commit 窗口未打开时，请手动打开；实际提交与推送由你在 OpenIDEA 中完成。
 
 当前版本适配官方 OpenIDEA 0.1.58（插件 API 1.21），无需修改主程序。设置与标签全局共享，生成结果按项目保存。
 
@@ -29,7 +29,7 @@ Git Commit Auto 是为 OpenIDEA 开发的 AI 提交信息生成与迭代标签�
 
 ## 繁體中文
 
-Git Commit Auto 是為 OpenIDEA 開發的 AI 提交訊息產生與迭代標籤管理外掛程式。根據 Commit 面板中勾選的變更產生提交訊息，在同一面板中編輯內文、預覽標籤前綴，並填入 Commit 視窗。
+Git Commit Auto 是為 OpenIDEA 開發的 AI 提交訊息產生與迭代標籤管理外掛程式。根據 Commit 面板中勾選的變更產生提交訊息，在同一面板中檢視唯讀內文、預覽標籤前綴，並填入 Commit 視窗。
 
 - **依勾選的變更產生訊息**：只分析選取的檔案與程式碼片段，預設提示詞引導模型產生 Conventional Commits 格式的訊息。
 - **即時串流輸出**：隨 API 回傳內容持續顯示結果，支援取消產生。
@@ -42,7 +42,7 @@ Git Commit Auto 是為 OpenIDEA 開發的 AI 提交訊息產生與迭代標籤�
 
 使用方式：安裝外掛程式後，從面板開啟設定，新增 API 設定並驗證儲存。在 Commit 面板勾選變更，產生並檢查結果後填入提交訊息。
 
-**「提交」按鈕只填入訊息。** Commit 視窗尚未開啟時，請手動開啟；實際提交與推送由你在 OpenIDEA 中完成。
+**「提交」按鈕以所選內文或預覽完整覆蓋 Commit 訊息，不執行 Git 提交。** Commit 中的手動修改不會回傳至外掛面板。 Commit 視窗尚未開啟時，請手動開啟；實際提交與推送由你在 OpenIDEA 中完成。
 
 目前版本適用於官方 OpenIDEA 0.1.58（外掛程式 API 1.21），無須修改主程式。設定與標籤全域共用，產生的結果依專案儲存。
 
@@ -50,7 +50,7 @@ Git Commit Auto 是為 OpenIDEA 開發的 AI 提交訊息產生與迭代標籤�
 
 ## English
 
-Git Commit Auto brings AI commit messages and iteration tags to OpenIDEA. Generate a message from the changes checked in Commit, edit the body, preview a tag prefix, and fill the Commit editor from one panel.
+Git Commit Auto brings AI commit messages and iteration tags to OpenIDEA. Generate a message from the changes checked in Commit, read the generated body, preview a tag prefix, and fill the Commit editor from one panel.
 
 - **Selected changes only:** Analyze checked files and hunks. The default prompt asks for Conventional Commits messages.
 - **Live streaming:** Display content as the API returns it, with cancellation available during generation.
@@ -63,7 +63,7 @@ Git Commit Auto brings AI commit messages and iteration tags to OpenIDEA. Genera
 
 Getting started: install the plugin, open Settings from its panel, add an API configuration, then validate and save it. Check changes in Commit, generate a message, review it and fill the editor.
 
-**Submit only fills the message.** Open Commit manually if it is hidden. You perform the actual commit and push in OpenIDEA.
+**Submit replaces the entire Commit message with the chosen body or preview; it does not run Git commit.** Native edits are never copied back into the read-only plugin panel. Open Commit manually if it is hidden. You perform the actual commit and push in OpenIDEA.
 
 This version targets official OpenIDEA 0.1.58, plugin API 1.21, without modifying the application. Settings and tags are global; generated results stay with their project.
 
@@ -71,7 +71,7 @@ This version targets official OpenIDEA 0.1.58, plugin API 1.21, without modifyin
 
 ## 한국어
 
-Git Commit Auto는 OpenIDEA에서 AI 커밋 메시지 생성과 이터레이션 태그 관리를 지원하는 플러그인입니다. Commit 패널에서 선택한 변경 사항으로 메시지를 생성하고, 같은 패널에서 본문 편집, 태그 접두사 미리 보기, Commit 편집기 입력까지 할 수 있습니다.
+Git Commit Auto는 OpenIDEA에서 AI 커밋 메시지 생성과 이터레이션 태그 관리를 지원하는 플러그인입니다. Commit 패널에서 선택한 변경 사항으로 메시지를 생성하고, 같은 패널에서 읽기 전용 본문 확인, 태그 접두사 미리 보기, Commit 편집기 입력까지 할 수 있습니다.
 
 - **선택한 변경 사항만 분석:** 체크한 파일과 코드 변경 구간만 분석합니다. 기본 프롬프트는 Conventional Commits 형식의 메시지를 요청합니다.
 - **실시간 스트리밍:** API가 반환하는 내용을 바로 표시하며, 생성 도중 취소할 수 있습니다.
@@ -84,7 +84,7 @@ Git Commit Auto는 OpenIDEA에서 AI 커밋 메시지 생성과 이터레이션 
 
 사용 방법: 설치 후 패널에서 설정을 열고 API 설정을 추가한 뒤 검증하여 저장합니다. Commit에서 변경 사항을 선택하고 메시지를 생성한 다음, 내용을 확인하고 편집기에 넣으세요.
 
-**제출 버튼은 메시지만 입력합니다.** Commit 창이 닫혀 있으면 직접 여세요. 실제 커밋과 푸시는 OpenIDEA에서 사용자가 수행합니다.
+**제출 버튼은 선택한 본문이나 미리 보기로 Commit 메시지 전체를 덮어씁니다.** Commit에서 직접 수정한 내용은 읽기 전용 플러그인 패널로 복사되지 않습니다. Commit 창이 닫혀 있으면 직접 여세요. 실제 커밋과 푸시는 OpenIDEA에서 사용자가 수행합니다.
 
 공식 OpenIDEA 0.1.58과 플러그인 API 1.21을 대상으로 하며, 앱 수정이 필요하지 않습니다. 설정과 태그는 전역으로 공유하고 생성 결과는 프로젝트별로 보관합니다.
 
@@ -92,7 +92,7 @@ Git Commit Auto는 OpenIDEA에서 AI 커밋 메시지 생성과 이터레이션 
 
 ## Français
 
-Git Commit Auto génère des messages de commit avec l'IA et gère les étiquettes d'itération dans OpenIDEA. À partir des modifications cochées dans Commit, générez un message, modifiez son texte, prévisualisez son préfixe et insérez-le dans l'éditeur depuis un même panneau.
+Git Commit Auto génère des messages de commit avec l'IA et gère les étiquettes d'itération dans OpenIDEA. À partir des modifications cochées dans Commit, générez un message, consultez son texte en lecture seule, prévisualisez son préfixe et insérez-le dans l'éditeur depuis un même panneau.
 
 - **Modifications sélectionnées uniquement :** seuls les fichiers et blocs de modifications cochés sont analysés. Le prompt par défaut demande des messages au format Conventional Commits.
 - **Affichage en continu :** le texte s'affiche à mesure que l'API le renvoie. Vous pouvez annuler la génération.
@@ -105,7 +105,7 @@ Git Commit Auto génère des messages de commit avec l'IA et gère les étiquett
 
 Pour commencer, installez le plugin, ouvrez ses paramètres, ajoutez une configuration API, puis validez-la et enregistrez-la. Cochez les modifications dans Commit, générez un message, relisez-le et insérez-le dans l'éditeur.
 
-**Le bouton de soumission remplit uniquement le message.** Ouvrez Commit manuellement s'il est masqué. Vous effectuez vous-même le commit et le push dans OpenIDEA.
+**Le bouton de soumission remplace tout le message Commit par le texte ou l’aperçu choisi.** Les modifications dans Commit ne sont jamais recopiées dans le panneau en lecture seule. Ouvrez Commit manuellement s'il est masqué. Vous effectuez vous-même le commit et le push dans OpenIDEA.
 
 Cette version cible OpenIDEA officiel 0.1.58 et l'API de plugins 1.21, sans modification de l'application. Les paramètres et les étiquettes sont globaux ; les résultats restent propres à chaque projet.
 
@@ -113,7 +113,7 @@ Cette version cible OpenIDEA officiel 0.1.58 et l'API de plugins 1.21, sans modi
 
 ## Polski
 
-Git Commit Auto generuje wiadomości commitów za pomocą AI i zarządza etykietami iteracji w OpenIDEA. Na podstawie zmian zaznaczonych w Commit możesz wygenerować wiadomość, edytować jej treść, sprawdzić podgląd z prefiksem i wstawić ją do edytora.
+Git Commit Auto generuje wiadomości commitów za pomocą AI i zarządza etykietami iteracji w OpenIDEA. Na podstawie zmian zaznaczonych w Commit możesz wygenerować wiadomość, odczytać jej treść, sprawdzić podgląd z prefiksem i wstawić ją do edytora.
 
 - **Tylko zaznaczone zmiany:** analizowane są wybrane pliki i fragmenty zmian. Domyślny prompt prosi o wiadomości w formacie Conventional Commits.
 - **Strumieniowanie na żywo:** tekst pojawia się w miarę otrzymywania odpowiedzi z API. Generowanie można anulować.
@@ -126,7 +126,7 @@ Git Commit Auto generuje wiadomości commitów za pomocą AI i zarządza etykiet
 
 Pierwsze kroki: zainstaluj wtyczkę, otwórz jej ustawienia, dodaj konfigurację API, zweryfikuj ją i zapisz. Zaznacz zmiany w Commit, wygeneruj wiadomość, sprawdź ją i wstaw do edytora.
 
-**Przycisk zatwierdzania tylko wstawia wiadomość.** Jeśli Commit jest ukryty, otwórz go ręcznie. Właściwy commit i push wykonujesz samodzielnie w OpenIDEA.
+**Przycisk zatwierdzania zastępuje całą wiadomość Commit wybraną treścią lub podglądem.** Ręczne zmiany w Commit nie są kopiowane do panelu tylko do odczytu. Jeśli Commit jest ukryty, otwórz go ręcznie. Właściwy commit i push wykonujesz samodzielnie w OpenIDEA.
 
 Ta wersja jest przeznaczona dla oficjalnego OpenIDEA 0.1.58 i API wtyczek 1.21, bez modyfikowania aplikacji. Ustawienia i etykiety są globalne, a wyniki pozostają przypisane do projektu.
 
@@ -134,7 +134,7 @@ Ta wersja jest przeznaczona dla oficjalnego OpenIDEA 0.1.58 i API wtyczek 1.21, 
 
 ## Português
 
-Git Commit Auto gera mensagens de commit com IA e gerencia etiquetas de iteração no OpenIDEA. A partir das alterações marcadas em Commit, gere uma mensagem, edite o texto, confira o prefixo na prévia e preencha o editor, tudo no mesmo painel.
+Git Commit Auto gera mensagens de commit com IA e gerencia etiquetas de iteração no OpenIDEA. A partir das alterações marcadas em Commit, gere uma mensagem, leia o texto somente para leitura, confira o prefixo na prévia e preencha o editor, tudo no mesmo painel.
 
 - **Somente alterações selecionadas:** analisa apenas os arquivos e trechos de alterações marcados. O prompt padrão solicita mensagens no formato Conventional Commits.
 - **Resposta em tempo real:** o texto aparece conforme a API o retorna. É possível cancelar a geração.
@@ -147,7 +147,7 @@ Git Commit Auto gera mensagens de commit com IA e gerencia etiquetas de iteraç�
 
 Para começar, instale o plugin, abra suas configurações, adicione uma configuração de API, valide e salve. Marque as alterações em Commit, gere a mensagem, revise e preencha o editor.
 
-**O botão de envio apenas preenche a mensagem.** Abra Commit manualmente se estiver oculto. O commit e o push são executados por você no OpenIDEA.
+**O botão de envio substitui toda a mensagem do Commit pelo texto ou pela prévia escolhida.** Edições no Commit não são copiadas para o painel somente para leitura. Abra Commit manualmente se estiver oculto. O commit e o push são executados por você no OpenIDEA.
 
 Esta versão foi desenvolvida para o OpenIDEA oficial 0.1.58 e a API de plugins 1.21, sem modificar o aplicativo. Configurações e etiquetas são globais; os resultados ficam vinculados a cada projeto.
 
@@ -155,7 +155,7 @@ Esta versão foi desenvolvida para o OpenIDEA oficial 0.1.58 e a API de plugins 
 
 ## Español
 
-Git Commit Auto genera mensajes de commit con IA y administra etiquetas de iteración en OpenIDEA. A partir de los cambios marcados en Commit, genera un mensaje, edita su texto, revisa el prefijo en la vista previa e insértalo en el editor desde un mismo panel.
+Git Commit Auto genera mensajes de commit con IA y administra etiquetas de iteración en OpenIDEA. A partir de los cambios marcados en Commit, genera un mensaje, consulta su texto de solo lectura, revisa el prefijo en la vista previa e insértalo en el editor desde un mismo panel.
 
 - **Solo cambios seleccionados:** analiza únicamente los archivos y fragmentos de cambios marcados. El prompt predeterminado solicita mensajes con formato Conventional Commits.
 - **Respuesta en tiempo real:** el texto aparece conforme lo devuelve la API. Puedes cancelar la generación.
@@ -168,7 +168,7 @@ Git Commit Auto genera mensajes de commit con IA y administra etiquetas de itera
 
 Para empezar, instala el plugin, abre su configuración, agrega una configuración de API, valídala y guárdala. Marca los cambios en Commit, genera el mensaje, revísalo e insértalo en el editor.
 
-**El botón de envío solo completa el mensaje.** Abre Commit manualmente si está oculto. Tú realizas el commit y el push en OpenIDEA.
+**El botón de envío sustituye todo el mensaje de Commit por el texto o la vista previa elegidos.** Las ediciones en Commit no se copian al panel de solo lectura. Abre Commit manualmente si está oculto. Tú realizas el commit y el push en OpenIDEA.
 
 Esta versión está diseñada para OpenIDEA oficial 0.1.58 y la API de plugins 1.21, sin modificar la aplicación. La configuración y las etiquetas son globales; los resultados se guardan por proyecto.
 
@@ -176,7 +176,7 @@ Esta versión está diseñada para OpenIDEA oficial 0.1.58 y la API de plugins 1
 
 ## Türkçe
 
-Git Commit Auto, OpenIDEA için yapay zekâ ile commit mesajı oluşturma ve iterasyon etiketi yönetimi sunar. Commit panelinde işaretlenen değişikliklerden mesaj oluşturabilir, metni düzenleyebilir, etiket önekini önizleyebilir ve aynı panelden Commit düzenleyicisine aktarabilirsiniz.
+Git Commit Auto, OpenIDEA için yapay zekâ ile commit mesajı oluşturma ve iterasyon etiketi yönetimi sunar. Commit panelinde işaretlenen değişikliklerden mesaj oluşturabilir, salt okunur metni inceleyebilir, etiket önekini önizleyebilir ve aynı panelden Commit düzenleyicisine aktarabilirsiniz.
 
 - **Yalnızca seçili değişiklikler:** sadece işaretlenen dosyalar ve değişiklik blokları analiz edilir. Varsayılan istem, Conventional Commits biçiminde mesaj ister.
 - **Canlı akış:** API yanıtı geldikçe metin görüntülenir. Mesaj oluşturmayı iptal edebilirsiniz.
@@ -189,7 +189,7 @@ Git Commit Auto, OpenIDEA için yapay zekâ ile commit mesajı oluşturma ve ite
 
 Başlamak için eklentiyi yükleyin, panelden ayarları açın, bir API yapılandırması ekleyip doğrulayarak kaydedin. Commit'te değişiklikleri işaretleyin, mesajı oluşturup inceleyin ve düzenleyiciye aktarın.
 
-**Gönder düğmesi yalnızca mesajı doldurur.** Commit gizliyse elle açın. Asıl commit ve push işlemlerini OpenIDEA'da siz yaparsınız.
+**Gönder düğmesi, Commit mesajının tamamını seçilen metin veya önizlemeyle değiştirir.** Commit içinde yapılan düzenlemeler salt okunur eklenti paneline kopyalanmaz. Commit gizliyse elle açın. Asıl commit ve push işlemlerini OpenIDEA'da siz yaparsınız.
 
 Bu sürüm, uygulamada değişiklik yapmadan resmî OpenIDEA 0.1.58 ve eklenti API 1.21 ile çalışmak üzere hazırlanmıştır. Ayarlar ve etiketler geneldir; oluşturulan sonuçlar projeye özeldir.
 
@@ -197,7 +197,7 @@ Bu sürüm, uygulamada değişiklik yapmadan resmî OpenIDEA 0.1.58 ve eklenti A
 
 ## Русский
 
-Git Commit Auto создаёт сообщения коммитов с помощью ИИ и управляет метками итераций в OpenIDEA. На основе изменений, отмеченных в Commit, можно создать сообщение, отредактировать текст, проверить префикс в предпросмотре и вставить результат в редактор из одной панели.
+Git Commit Auto создаёт сообщения коммитов с помощью ИИ и управляет метками итераций в OpenIDEA. На основе изменений, отмеченных в Commit, можно создать сообщение, прочитать текст без редактирования, проверить префикс в предпросмотре и вставить результат в редактор из одной панели.
 
 - **Только выбранные изменения:** анализируются лишь отмеченные файлы и фрагменты изменений. Стандартный промпт запрашивает сообщения в формате Conventional Commits.
 - **Потоковый вывод:** текст отображается по мере поступления ответа от API. Генерацию можно отменить.
@@ -210,6 +210,6 @@ Git Commit Auto создаёт сообщения коммитов с помощ
 
 Начало работы: установите плагин, откройте его настройки, добавьте конфигурацию API, проверьте и сохраните её. Отметьте изменения в Commit, создайте сообщение, проверьте его и вставьте в редактор.
 
-**Кнопка отправки только заполняет сообщение.** Если Commit скрыт, откройте его вручную. Сам коммит и отправку изменений вы выполняете в OpenIDEA.
+**Кнопка отправки полностью заменяет сообщение Commit выбранным текстом или предпросмотром.** Правки в Commit не копируются обратно в панель плагина, доступную только для чтения. Если Commit скрыт, откройте его вручную. Сам коммит и отправку изменений вы выполняете в OpenIDEA.
 
 Эта версия рассчитана на официальный OpenIDEA 0.1.58 и API плагинов 1.21, без изменения приложения. Настройки и метки общие для всех проектов, а результаты сохраняются отдельно для каждого проекта.

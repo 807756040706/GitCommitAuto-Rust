@@ -97,6 +97,22 @@ impl Transport {
         }
     }
 
+    /// Wait for the next real transport chunk, returning immediately on arrival.
+    /// The timeout is an idle cancellation checkpoint, never a typing delay.
+    pub fn receive(&mut self) -> Result<Option<String>, Error> {
+        match self {
+            Self::Api { stream, parser } => {
+                let chunk = stream.read(16 * 1024, 40)?;
+                parser.push(&chunk.bytes)?;
+                if chunk.done || parser.done {
+                    parser.finish().map(Some)
+                } else {
+                    Ok(None)
+                }
+            }
+        }
+    }
+
     pub fn preview(&self) -> &str {
         match self {
             Self::Api { parser, .. } => &parser.text,

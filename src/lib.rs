@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 const VIEW: &str = "commit-auto";
-// Official SDK timer minimum; each tick drains real received SSE chunks.
+// One initial yield lets HTML acknowledge generation before the continuous task.
 const STREAM_INTERVAL_MS: u32 = 250;
 
 struct Running {
@@ -26,6 +26,9 @@ struct Running {
     expected_revision: u64,
     last_written: String,
     last_preview: String,
+    changes_hash: String,
+    merge_tag: bool,
+    last_progress: Instant,
     streaming_blocked: bool,
     cancelled: bool,
     stream_timer: String,
@@ -41,16 +44,25 @@ struct Running {
 
 impl Running {
     fn write_partial(&mut self, text: &str) -> Result<(), Error> {
+        self.write_message(text, true)
+    }
+
+    fn write_message(&mut self, text: &str, read_back: bool) -> Result<(), Error> {
         if !self.fill || self.streaming_blocked || text.is_empty() || text == self.last_written {
             return Ok(());
         }
         match host::set_commit_message(self.expected_revision, text) {
             Ok(()) => {
+                // The final write has no next delta: no need to reconstruct the selected diff again.
+                if !read_back {
+                    self.last_written = text.to_owned();
+                    return Ok(());
+                }
                 // The official API does not specify how many store observers advance the revision.
                 // Read it back only while the message, selection and Amend still match our write.
                 let after = current_draft()?;
                 if after.message.trim() != text.trim()
-                    || changes_hash(&after) != changes_hash(&self.draft)
+                    || after.changes != self.draft.changes
                     || after.amend != self.draft.amend
                 {
                     self.streaming_blocked = true;
@@ -85,13 +97,14 @@ impl Running {
     }
 }
 
-fn generation_status(text: &str, detail: &str, busy: bool) {
+fn generation_status(text: &str, detail: &str, _busy: bool) {
     let _ = host::set_window_status_item(
         "generation",
         &openidea_plugin::StatusItem {
             text: format!("Git Commit Auto · {}", i18n::text(text)),
             tooltip: Some(i18n::text(detail)),
-            command: busy.then(|| "cancel".into()),
+            // Plugin commands queue behind streaming. Cancellation belongs to the native Task.
+            command: None,
         },
     );
 }
@@ -129,6 +142,7 @@ pub struct GitCommitAuto {
     auto_pending: HashSet<String>,
     ui_serial: u64,
     generation_serial: u64,
+    generation_outcomes: HashMap<String, bool>,
     ui_epoch: Option<String>,
     settings_tests: HashMap<String, SettingsTest>,
     settings_dialog: settings::Dialog,
@@ -182,6 +196,14 @@ fn current_backend(state: &mut ProjectState) {
 }
 fn merge_tag_enabled() -> bool {
     settings::boolean("commitListenerMergeTag").unwrap_or(true)
+}
+
+fn ui_epoch() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+        .to_string()
 }
 
 fn auto_generate(ctx: &Invocation) -> bool {
@@ -348,6 +370,7 @@ impl GitCommitAuto {
         if self.running.contains_key(&key) {
             return Err("正在生成，请等待完成或先取消".into());
         }
+        self.sync_cleared_draft(&key)?;
         let mut state = load(&key)?;
         self.observed_selection
             .insert(key.clone(), (state.selected.clone(), merge_tag_enabled()));
@@ -369,7 +392,11 @@ impl GitCommitAuto {
             generation_status("已复用结果", "提交消息已准备好", false);
             return Ok(());
         }
-        generation_status("正在连接…", "正在连接生成服务；点击取消", true);
+        generation_status(
+            "正在连接…",
+            "正在连接生成服务；请在底部任务进度中取消",
+            true,
+        );
         let task = begin_task("Git Commit Auto：生成提交信息", true);
         task.report(0, None, Some("正在连接生成服务"));
         let transport = Transport::start(&state.backend, &config, &system, &user, &project)?;
@@ -383,6 +410,9 @@ impl GitCommitAuto {
                 expected_revision: draft.revision,
                 last_written: draft.message.clone(),
                 last_preview: String::new(),
+                changes_hash: changes_hash(&draft),
+                merge_tag: merge_tag_enabled(),
+                last_progress: Instant::now(),
                 streaming_blocked: false,
                 cancelled: false,
                 stream_timer: stream_timer.clone(),
@@ -396,38 +426,66 @@ impl GitCommitAuto {
                 task,
             },
         );
+        self.generation_outcomes.remove(&key);
         if let Err(e) = host::schedule(&stream_timer, STREAM_INTERVAL_MS) {
             if let Some(run) = self.running.remove(&key) {
                 run.transport.cancel();
             }
             return Err(e);
         }
-        self.status(&key, "正在接收模型输出，可点击取消");
-        generation_status("正在生成…", "按模型返回的数据实时更新；点击取消", true);
+        self.status(&key, "正在接收模型输出；请在 OpenIDEA 底部任务进度中取消");
+        self.broadcast_activity(None);
+        generation_status(
+            "正在生成…",
+            "按模型返回的数据实时更新；请在底部任务进度中取消",
+            true,
+        );
         Ok(())
     }
 
     fn tick(&mut self, key: &str) -> Result<(), Error> {
+        while self.running.contains_key(key) {
+            if let Err(error) = self.step(key) {
+                self.broadcast_activity(Some(false));
+                return Err(error);
+            }
+        }
+        self.broadcast_activity(self.generation_outcomes.get(key).copied());
+        Ok(())
+    }
+
+    fn broadcast_activity(&mut self, succeeded: Option<bool>) {
+        let epoch = self.ui_epoch.get_or_insert_with(ui_epoch);
+        self.ui_serial += 1;
+        // Official post_view_message broadcasts to frames in every project.
+        let _ = host::post_view_message(
+            VIEW,
+            &serde_json::json!({
+                "epoch":epoch, "serial":self.ui_serial,
+                "activity":{"busy":!self.running.is_empty(), "succeeded":succeeded}
+            })
+            .to_string(),
+        );
+    }
+
+    // A single receive step is also exercised separately to inject manual edits in tests.
+    fn step(&mut self, key: &str) -> Result<(), Error> {
         let Some(mut run) = self.running.remove(key) else {
             return Ok(());
         };
         match self.advance(key, &mut run) {
             Ok(true) => {
+                self.generation_outcomes.insert(key.into(), !run.cancelled);
                 run.transport.cancel();
                 host::cancel_schedule(&run.cancel_timer);
                 Ok(())
             }
             Ok(false) => {
-                if let Err(error) = host::schedule(&run.stream_timer, STREAM_INTERVAL_MS) {
-                    run.transport.cancel();
-                    run.restore_draft();
-                    generation_status("生成失败", &error.to_string(), false);
-                    return Err(error);
-                }
                 self.running.insert(key.into(), run);
                 Ok(())
             }
             Err(error) => {
+                self.generation_outcomes.insert(key.into(), false);
                 run.transport.cancel();
                 run.restore_draft();
                 generation_status("生成失败", &error.to_string(), false);
@@ -438,6 +496,7 @@ impl GitCommitAuto {
 
     fn advance(&mut self, key: &str, run: &mut Running) -> Result<bool, Error> {
         if run.cancelled || run.task.is_cancelled() {
+            run.cancelled = true;
             run.restore_draft();
             self.status(key, "已取消；请检查提交草稿，用户编辑保持不变");
             generation_status("已取消", "已停止接收模型输出", false);
@@ -446,30 +505,36 @@ impl GitCommitAuto {
         if run.started.elapsed() > Duration::from_secs(180) {
             return Err("生成超时（180 秒），已停止输出".into());
         }
-        // Other projects may change the global selection while this request is streaming.
-        let tags = tag_store::load(key)?;
-        run.state.tags = tags.tags;
-        run.state.selected = tags.selected;
-        match run.transport.poll()? {
+        // The plugin actor serializes commands: keep settings/tags stable for this generation.
+        // Renew task progress even during idle/keepalive reads, without repeating catalog parsing per token.
+        if run.last_progress.elapsed() >= Duration::from_secs(1) {
+            run.task.report(0, None, Some("正在接收模型输出"));
+            run.last_progress = Instant::now();
+        }
+        match run.transport.receive()? {
             None => {
                 let preview = run.transport.preview().to_owned();
                 if preview != run.last_preview {
                     let message = domain::merge_tag(
                         &preview,
-                        if merge_tag_enabled() {
+                        if run.merge_tag {
                             &run.state.selected
                         } else {
                             ""
                         },
                     );
+                    let was_blocked = run.streaming_blocked;
                     run.write_partial(&message)?;
+                    let first = run.last_preview.is_empty();
                     run.last_preview = preview;
                     let label = if run.streaming_blocked {
                         "生成中，已停止填入"
                     } else {
                         "正在生成…"
                     };
-                    generation_status(label, "接收真实模型输出；点击取消", true);
+                    if first || was_blocked != run.streaming_blocked {
+                        generation_status(label, "接收真实模型输出；请在底部任务进度中取消", true);
+                    }
                     if let Some(epoch) = &self.ui_epoch {
                         self.ui_serial += 1;
                         let _ = host::post_view_message(
@@ -481,15 +546,20 @@ impl GitCommitAuto {
                             .to_string(),
                         );
                     }
-                    run.task.report(0, None, Some("正在接收模型输出"));
                 }
                 Ok(false)
             }
             Some(body) => {
+                // Reconcile once at completion, not once per network chunk.
+                let tags = tag_store::load(key)?;
+                run.state.tags = tags.tags;
+                run.state.selected = tags.selected;
+                run.merge_tag = merge_tag_enabled();
                 run.state.body = clean_message(&body)?;
-                run.state.changes_hash = changes_hash(&run.draft);
+                run.state.changes_hash = run.changes_hash.clone();
                 run.state.baseline_message = run.last_written.clone();
-                run.state.preview_only = !run.fill;
+                // Until the final protected fill succeeds, this is an independent preview.
+                run.state.preview_only = true;
                 run.state.request_hash = if run.fill {
                     String::new()
                 } else {
@@ -500,7 +570,7 @@ impl GitCommitAuto {
                     if run.config.auto_copy {
                         host::copy_to_clipboard(&domain::merge_tag(
                             &run.state.body,
-                            if merge_tag_enabled() {
+                            if run.merge_tag {
                                 &run.state.selected
                             } else {
                                 ""
@@ -514,7 +584,8 @@ impl GitCommitAuto {
                 let current = current_draft()?;
                 if run.streaming_blocked
                     || current.revision != run.expected_revision
-                    || changes_hash(&current) != run.state.changes_hash
+                    || current.changes != run.draft.changes
+                    || current.amend != run.draft.amend
                 {
                     run.restore_draft();
                     self.status(
@@ -531,20 +602,21 @@ impl GitCommitAuto {
                 }
                 let message = domain::merge_tag(
                     &run.state.body,
-                    if merge_tag_enabled() {
+                    if run.merge_tag {
                         &run.state.selected
                     } else {
                         ""
                     },
                 );
                 // The final compare-and-set retains revision protection through the last byte.
-                run.write_partial(&message)?;
+                run.write_message(&message, false)?;
                 if run.streaming_blocked {
                     generation_status("结果已保留", "草稿发生变化，未覆盖用户编辑", false);
                     self.status(key, "生成完成，未覆盖用户编辑；结果保留在预览中");
                     return Ok(true);
                 }
                 run.state.baseline_message = message;
+                run.state.preview_only = false;
                 run.state.request_hash = run.request.clone();
                 if save(key, &run.state).is_err() {
                     self.status(key, "提交信息已填入，但状态保存失败；请检查存储后重试");
@@ -577,6 +649,7 @@ impl GitCommitAuto {
             // The original timer owns the invoking window; this command may come from another window.
             if host::schedule(&run.cancel_timer, 500).is_err() {
                 self.running.remove(key);
+                self.broadcast_activity(Some(false));
             }
         }
         host::cancel_schedule(&format!("auto-{key}"));
@@ -644,6 +717,35 @@ impl GitCommitAuto {
         Ok(())
     }
 
+    /// Clearing a filled message ends its generation cycle. Independent previews and
+    /// in-flight output must survive an already-empty or temporarily edited draft.
+    fn sync_cleared_draft(&mut self, key: &str) -> Result<(), Error> {
+        if self.running.contains_key(key) {
+            return Ok(());
+        }
+        let mut state = load(key)?;
+        if state.preview_only || state.body.is_empty() || state.baseline_message.is_empty() {
+            return Ok(());
+        }
+        if !current_draft()?.message.trim().is_empty() {
+            return Ok(());
+        }
+        state.body.clear();
+        state.baseline_message.clear();
+        state.changes_hash.clear();
+        state.request_hash.clear();
+        state.preview_only = false;
+        save(key, &state)?;
+        // A deliberate clear starts a new cycle; repeated failed opens still retain cooldown.
+        self.auto_attempts.remove(key);
+        self.panel_attempts.remove(key);
+        self.generation_outcomes.remove(key);
+        self.statuses.remove(key);
+        let _ = host::remove_window_status_item("generation");
+        host::refresh_view(VIEW);
+        Ok(())
+    }
+
     fn sync_global_selection(&mut self, key: &str) -> Result<(), Error> {
         // Keep a pending selection change observable if this request later fails/cancels.
         if self.running.contains_key(key) {
@@ -690,7 +792,8 @@ impl GitCommitAuto {
             let _ = host::schedule(&format!("tag-sync-{key}"), 1000);
         }
         match id {
-            "generate" => self.generate(ctx, false),
+            // Explicit toolbar/command requests must never be blocked by a stale cache.
+            "generate" => self.generate(ctx, true),
             "regenerate" => self.generate(ctx, true),
             "settings" => host::reveal_view(settings::VIEW),
             "test-connection" => self.test_connection(ctx),
@@ -861,7 +964,9 @@ impl Plugin for GitCommitAuto {
                         run.transport.cancel();
                         host::cancel_schedule(&run.stream_timer);
                         host::cancel_schedule(&run.cancel_timer);
+                        self.broadcast_activity(Some(false));
                     }
+                    self.generation_outcomes.remove(&key);
                     host::cancel_schedule(&format!("auto-{key}"));
                     self.auto_pending.remove(&key);
                     self.statuses.remove(&key);
@@ -879,6 +984,7 @@ impl Plugin for GitCommitAuto {
                         if let Some(run) = self.running.remove(&key) {
                             host::cancel_schedule(&run.stream_timer);
                         }
+                        self.broadcast_activity(Some(false));
                         self.status(&key, "已取消；原窗口未完成草稿恢复，请检查部分结果");
                         generation_status("已取消", "已停止输出，请检查提交草稿", false);
                     }
@@ -888,6 +994,7 @@ impl Plugin for GitCommitAuto {
                         if !self.running.contains_key(&key) {
                             let _ = completion::finish(ctx);
                         }
+                        let _ = self.sync_cleared_draft(&key);
                         let _ = self.sync_global_selection(&key);
                         let _ = host::schedule(&format!("tag-sync-{key}"), 1000);
                     }
@@ -896,6 +1003,7 @@ impl Plugin for GitCommitAuto {
                     if let Ok((_, key)) = project_key(ctx)
                         && id == &format!("tag-sync-{key}")
                     {
+                        let _ = self.sync_cleared_draft(&key);
                         let _ = self.sync_global_selection(&key);
                         if !self.running.contains_key(&key) {
                             let _ = completion::finish(ctx);
@@ -958,6 +1066,10 @@ impl Plugin for GitCommitAuto {
                             }
                             continue;
                         }
+                        if let Err(e) = self.sync_cleared_draft(&key) {
+                            self.status(&key, e.to_string());
+                            continue;
+                        }
                         let cooled = self
                             .auto_attempts
                             .get(&key)
@@ -993,6 +1105,7 @@ impl GitCommitAuto {
         error: Option<String>,
     ) -> Result<(), Error> {
         let (project, key) = project_key(ctx)?;
+        self.sync_cleared_draft(&key)?;
         let mut state = load(&key)?;
         current_backend(&mut state);
         let branch = project
@@ -1002,13 +1115,7 @@ impl GitCommitAuto {
         let run = self.running.get(&key);
         let body = run.map(|r| r.transport.preview()).unwrap_or(&state.body);
         // The host can reclaim idle Rust instances while retaining the HTML frame.
-        let epoch = self.ui_epoch.get_or_insert_with(|| {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-                .to_string()
-        });
+        let epoch = self.ui_epoch.get_or_insert_with(ui_epoch);
         self.ui_serial += 1;
         let message = serde_json::json!({
             "project": key, "id": reply.map(|r| r.0), "client": reply.map(|r| r.1),
@@ -1019,6 +1126,8 @@ impl GitCommitAuto {
                 "body": body, "mergeTag": merge_tag_enabled(),
                 "preview": domain::merge_tag(body, if merge_tag_enabled() { &state.selected } else { "" }),
                 "busy": run.is_some(),
+                "actorBusy": !self.running.is_empty(),
+                "generationSucceeded": self.generation_outcomes.get(&key),
                 "status": i18n::text(self.statuses.get(&key).map(String::as_str).unwrap_or_default())
             }
         });

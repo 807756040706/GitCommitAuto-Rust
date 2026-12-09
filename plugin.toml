@@ -1,6 +1,6 @@
 id = "zhanghl.git-commit-auto"
 name = "Git Commit Auto"
-version = "1.0.0"
+version = "1.0.1"
 description = "Commit messages with custom APIs, global iteration tags and draft protection."
 authors = ["zhanghl"]
 license = "MIT"

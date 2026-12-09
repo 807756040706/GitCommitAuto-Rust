@@ -103,6 +103,21 @@
   const tagRows = new Map();
   const retiredEpochs = new Set();
   const pending = new Map();
+  const deferred = [];
+  let queuedTag, actorBusy = false, activitySerial = 0;
+  function scheduleDeferred() {
+    if (working || !state || state.busy || actorBusy || lastError) return;
+    // One final tag choice is applied before dependent copy/submit actions.
+    if (queuedTag !== undefined) {
+      const tag = queuedTag; queuedTag = undefined;
+      transact(async () => { await flushBody(); await request({type:'field', field:'tag', value:tag}); });
+    } else if (deferred.length) {
+      const next = deferred.shift(); transact(next.work, next.freeze);
+    }
+    .tag.selected .tag-delete {
+        visibility: visible;
+    }
+  }
   function request(event) {
     if (typeof event.value === 'string' && new TextEncoder().encode(event.value).length > 32768) {
       return Promise.reject(new Error(t('内容超过 32 KiB，请缩短后重试；标签最多 50 个字符')));
@@ -112,7 +127,7 @@
       const timer = setTimeout(() => {
         pending.delete(id); $('reconnect').hidden = false;
         reject(new Error(t('未收到宿主回复，操作结果未知。请重新连接并检查结果；不会自动重试操作。')));
-      }, 60000);
+      }, 240000);
       pending.set(id, { resolve, reject, timer });
       try { openidea.postMessage(JSON.stringify({ project, client, id, event })); }
       catch (e) { clearTimeout(timer); pending.delete(id); reject(e); }
@@ -145,7 +160,7 @@
     }
   }
   function controls() {
-    const locked = !state || state.busy;
+    const locked = !state;
     for (const el of document.querySelectorAll('button, #new-tag, input[type=radio]')) setDisabled(el, locked);
     $('body').readOnly = !state || state.busy || (working && freezeEditor);
     setDisabled($('reconnect'), working);
@@ -156,14 +171,16 @@
     }
     for (const el of document.querySelectorAll('[data-action]')) {
       const a = el.dataset.action;
-      if (a === 'cancel') { el.hidden = !state.busy; setDisabled(el, !state.busy); }
+      if (a === 'cancel') { el.hidden = !state.busy; setDisabled(el, true); el.title = t('请在 OpenIDEA 底部任务进度中取消'); }
       if (a === 'generate' || a === 'regenerate') el.hidden = state.busy;
-      if (['copy', 'copy-body', 'apply', 'apply-body'].includes(a)) setDisabled(el, locked || !($('body').value.trim()));
+      if (['copy', 'copy-body', 'apply', 'apply-body'].includes(a)) setDisabled(el, locked || (!state.busy && !$('body').value.trim()));
     }
     announce(lastError || (dirty ? t('正文尚未保存') : state.status), !!lastError);
   }
   function update(s) {
     translate(s);
+    if (state?.busy && !s.busy && s.generationSucceeded !== true) deferred.length = 0;
+    actorBusy = s.actorBusy ?? s.busy;
     state = s;
     if ($('branch').textContent !== s.branch) $('branch').textContent = s.branch;
     $('branch').title = s.branch;
@@ -179,10 +196,10 @@
           row = document.createElement('div'); row.className = 'tag';
           const label = document.createElement('label');
           const radio = document.createElement('input'); radio.type = 'radio'; radio.name = 'tag'; radio.value = tag;
-          radio.addEventListener('click', e => { if (working) e.preventDefault(); });
           radio.addEventListener('change', () => {
-            if (working) { update(state); return; }
-            transact(async () => { await flushBody(); await request({type:'field', field:'tag', value:tag}); });
+            lastError = ''; queuedTag = tag; showSelection();
+            if (state.busy || actorBusy) announce(t('标签将在生成完成后应用'), false, true);
+            scheduleDeferred();
           });
           const text = document.createElement('span'); text.textContent = tag;
           const remove = document.createElement('button'); remove.className = 'tag-delete'; remove.textContent = t('删除');
@@ -195,30 +212,43 @@
         if ($('tags').children[index] !== row) $('tags').insertBefore(row, $('tags').children[index] || null);
       });
     }
-    for (const [tag, row] of tagRows) {
-      const selected = tag === s.selected;
-      row.querySelector('input').checked = selected; row.classList.toggle('selected', selected);
-      row.querySelector('button').tabIndex = selected ? 0 : -1;
-    }
+    showSelection();
     // A slow response must never overwrite text typed after its request.
     if (!dirty && $('body').value !== s.body) $('body').value = s.body;
     if (dirty) preview(); else setPreview(s.preview);
     controls();
+    queueMicrotask(scheduleDeferred);
+  }
+  function acceptEpoch(next) {
+    if (retiredEpochs.has(next)) return false;
+    if (next !== epoch) {
+      if (epoch !== undefined) retiredEpochs.add(epoch);
+      epoch = next; serial = 0; activitySerial = 0;
+      deferred.length = 0; queuedTag = undefined;
+    }
+    return true;
   }
   openidea.onMessage(text => {
     let message; try { message = JSON.parse(text); } catch { return; }
+    if (message.activity && acceptEpoch(message.epoch) && message.serial > activitySerial) {
+      activitySerial = message.serial; actorBusy = message.activity.busy;
+      if (message.activity.succeeded === false) deferred.length = 0;
+      controls(); queueMicrotask(scheduleDeferred);
+      return;
+    }
     if (message.project !== project) return;
     if (message.state) {
-      if (message.epoch !== epoch && !retiredEpochs.has(message.epoch)) {
-        if (epoch !== undefined) retiredEpochs.add(epoch);
-        epoch = message.epoch; serial = 0;
-      }
-      if (message.epoch !== epoch) return;
+      if (!acceptEpoch(message.epoch)) return;
       if (message.serial > serial) { serial = message.serial; update(message.state); }
     }
     if (message.stream && state?.busy && message.epoch === epoch && message.serial > serial) {
       serial = message.serial;
-      update({...state, body:message.stream.body, preview:message.stream.preview});
+      // Streaming changes only the two editors; preserve all controls, focus and queued choices.
+      state = {...state, body:message.stream.body, preview:message.stream.preview};
+      if (!dirty) {
+        if ($('body').value !== state.body) $('body').value = state.body;
+        setPreview(state.preview);
+      }
     }
     if (message.client !== client) return;
     const waiter = pending.get(message.id);
@@ -233,13 +263,18 @@
     }
   }
   async function transact(work, freeze = true) {
-    if (working) return;
+    if (working || state?.busy || actorBusy) {
+      if (deferred.length >= 32) { announce(t('等待中的操作过多，请在生成完成后重试'), true, true); return; }
+      deferred.push({work, freeze});
+      announce(t('操作将在生成完成后执行'), false, true);
+      return;
+    }
     working = true; freezeEditor = freeze; lastError = ''; controls();
     try {
       await work();
       // A new user action can return the same warning after the previous toast expired.
       if (state && !dirty) announce(state.status, false, true);
-    } catch (e) { lastError = e.message; }
+    } catch (e) { lastError = e.message; deferred.length = 0; queuedTag = undefined; }
     finally { working = false; if (state) update(state); else controls(); }
   }
   $('body').addEventListener('input', () => {

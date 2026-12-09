@@ -77,7 +77,7 @@ fn panel_explicit_generation_requests_fresh_output_on_unchanged_diff() {
             serde_json::json!({"type":"action","action":"generate"}),
         );
         assert!(reply["error"].is_null());
-        p.tick(&key).unwrap();
+        p.step(&key).unwrap();
         assert_eq!(h.requests().len(), expected);
     }
 }
@@ -124,7 +124,7 @@ fn panel_body_submit_omits_tag_and_keeps_draft_protection() {
     let (_, key) = project_key(&ctx).unwrap();
     let mut p = GitCommitAuto::default();
     p.generate(&ctx, false).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     let mut state = load(&key).unwrap();
     state.add_tag("界面验收").unwrap();
     tag_store::write(&state.tags, &state.selected).unwrap();
@@ -157,7 +157,7 @@ fn frame_edits_and_adds_tags_then_uses_existing_draft_protection() {
     let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
     let (_, key) = project_key(&h.invocation()).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     let added = frame(
         &mut p,
         &h,
@@ -226,7 +226,7 @@ fn frame_busy_guard_and_cancel_are_enforced_in_rust() {
     );
     assert_eq!(result["state"]["busy"], true);
     let (_, key) = project_key(&h.invocation()).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     assert!(p.running.is_empty());
     assert!(h.commit_draft().unwrap().message.is_empty());
 }
@@ -339,7 +339,7 @@ fn generates_selected_diff_and_fills_exactly_one_user_tag() {
     let (_, key) = project_key(&ctx).unwrap();
     let mut p = GitCommitAuto::default();
     p.generate(&ctx, false).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     assert_eq!(h.commit_draft().unwrap().message, "[本次迭代] feat: update");
     assert!(
         h.storage()
@@ -356,7 +356,7 @@ fn changed_message_during_generation_is_preserved() {
     let mut p = GitCommitAuto::default();
     p.generate(&ctx, false).unwrap();
     h.edit_commit_message("用户正在编辑");
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     assert_eq!(h.commit_draft().unwrap().message, "用户正在编辑");
     assert_eq!(load(&key).unwrap().body, "feat: update");
     assert!(p.action("apply", &ctx).is_err());
@@ -372,7 +372,7 @@ fn changed_selection_blocks_write_even_when_message_is_identical() {
     let mut d = h.commit_draft().unwrap();
     d.changes[0].diff = Some("+later edit".into());
     h.set_commit_draft(Some(d));
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     assert_eq!(h.commit_draft().unwrap().message, "");
 }
 
@@ -384,7 +384,7 @@ fn cancel_never_fills_a_partial_result() {
     let mut p = GitCommitAuto::default();
     p.generate(&ctx, false).unwrap();
     p.cancel(&key);
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     assert!(h.commit_draft().unwrap().message.is_empty());
     assert!(load(&key).unwrap().body.is_empty());
 }
@@ -445,7 +445,7 @@ fn switching_tag_replaces_existing_prefix_without_regenerating() {
     let (_, key) = project_key(&ctx).unwrap();
     let mut p = GitCommitAuto::default();
     p.generate(&ctx, false).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     let mut state = load(&key).unwrap();
     state.add_tag("第二轮").unwrap();
     tag_store::write(&state.tags, &state.selected).unwrap();
@@ -514,7 +514,7 @@ fn failed_post_write_storage_reports_that_draft_was_written() {
     let (_, key) = project_key(&ctx).unwrap();
     let mut p = GitCommitAuto::default();
     p.generate(&ctx, false).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     let mut state = load(&key).unwrap();
     state.add_tag("第二轮").unwrap();
     let h = h.with_capabilities(&["vcs.read", "vcs.write"]);
@@ -543,7 +543,7 @@ fn cancelling_also_discards_queued_auto_generation() {
     p.cancel(&key);
     h.on_fetch(|_| panic!("cancelled auto generation must not start"));
     p.handle_events(&[queued], &ctx);
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     assert!(p.running.is_empty());
     assert!(p.auto_pending.is_empty());
 }
@@ -655,7 +655,7 @@ fn panel_auto_generate_preserves_commit_message_and_only_updates_preview() {
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.frame_event(ui::Event::Ready, &h.invocation()).unwrap();
     assert!(p.running.contains_key(&key));
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     assert_eq!(h.commit_draft().unwrap().message, "正在编写的提交消息");
     assert_eq!(load(&key).unwrap().body, "feat: update");
     p.frame_event(ui::Event::Ready, &h.invocation()).unwrap();
@@ -669,7 +669,7 @@ fn automatic_fill_can_omit_tag_without_removing_the_selected_tag() {
     let (_, key) = project_key(&h.invocation()).unwrap();
     set_global("commitListenerMergeTag", "false");
     p.generate_mode(&h.invocation(), false, true).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     assert_eq!(h.commit_draft().unwrap().message, "feat: update");
     assert_eq!(load(&key).unwrap().selected, "本次迭代");
     assert_eq!(load(&key).unwrap().baseline_message, "feat: update");
@@ -683,7 +683,7 @@ fn preview_only_tag_changes_do_not_claim_the_manual_draft() {
     let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.frame_event(ui::Event::Ready, &h.invocation()).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     let mut state = load(&key).unwrap();
     state.add_tag("下一迭代").unwrap();
     p.sync_tag(&key, &mut state);
@@ -745,7 +745,7 @@ fn commit_auto_fill_waits_for_panel_preview_and_has_an_independent_cooldown() {
     let timer = h.fire_timer(&format!("auto-{key}")).unwrap();
     p.handle_events(&[timer], &ctx);
     assert!(p.auto_pending.contains(&key));
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     assert!(h.commit_draft().unwrap().message.is_empty());
     h.on_fetch(|_| panic!("cached preview must not make another request"));
     let timer = h.fire_timer(&format!("auto-{key}")).unwrap();
@@ -777,7 +777,7 @@ fn global_backend_overrides_a_saved_panel_choice() {
     let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
     assert_eq!(p.running[&key].state.backend, "api");
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
 }
 
 #[test]
@@ -787,7 +787,7 @@ fn manual_generation_preview_copy_and_tag_changes_honor_global_merge_switch() {
     let (_, key) = project_key(&h.invocation()).unwrap();
     let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     assert_eq!(h.commit_draft().unwrap().message, "feat: update");
     let snapshot = frame(&mut p, &h, serde_json::json!({"type":"ready"}));
     assert_eq!(snapshot["state"]["preview"], "feat: update");
@@ -825,7 +825,7 @@ fn generation_completion_uses_the_latest_global_tag_policy() {
             "commitListenerMergeTag",
             if latest { "true" } else { "false" },
         );
-        p.tick(&key).unwrap();
+        p.step(&key).unwrap();
         let snapshot = frame(&mut p, &h, serde_json::json!({"type":"ready"}));
         assert_eq!(
             snapshot["state"]["preview"].as_str().unwrap(),
@@ -846,7 +846,7 @@ fn automatic_preview_copies_the_same_message_as_the_global_preview() {
         let (_, key) = project_key(&h.invocation()).unwrap();
         let mut p = GitCommitAuto::default();
         p.generate_mode(&h.invocation(), false, false).unwrap();
-        p.tick(&key).unwrap();
+        p.step(&key).unwrap();
         let snapshot = frame(&mut p, &h, serde_json::json!({"type":"ready"}));
         assert_eq!(
             snapshot["state"]["preview"].as_str(),
@@ -992,21 +992,36 @@ fn delayed_sse(h: &MockHost, fail_after_partial: bool) {
 }
 
 #[test]
-fn commit_receives_real_partial_output_before_completion_and_status_is_visible() {
+fn generation_consumes_arrivals_until_complete_without_rescheduling() {
     let h = setup();
     delayed_sse(&h, false);
     let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.tick(&key).unwrap();
+    assert!(
+        p.running.is_empty(),
+        "generation must not wait for another timer"
+    );
+    assert_eq!(
+        h.commit_draft().unwrap().message,
+        "[本次迭代] feat: first second"
+    );
+}
+
+#[test]
+fn commit_receives_real_partial_output_before_completion_and_status_is_visible() {
+    let h = setup();
+    delayed_sse(&h, false);
+    let mut p = GitCommitAuto::default();
+    p.generate(&h.invocation(), false).unwrap();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.step(&key).unwrap();
     assert!(p.running.contains_key(&key));
     assert_eq!(h.commit_draft().unwrap().message, "[本次迭代] feat: first");
-    assert_eq!(
-        h.status_items()["generation"].command.as_deref(),
-        Some("cancel")
-    );
+    assert_eq!(h.status_items()["generation"].command.as_deref(), None);
     while p.running.contains_key(&key) {
-        p.tick(&key).unwrap();
+        p.step(&key).unwrap();
     }
     assert_eq!(
         h.commit_draft().unwrap().message,
@@ -1025,13 +1040,13 @@ fn cancelling_stream_restores_original_but_never_overwrites_a_user_edit() {
         let mut p = GitCommitAuto::default();
         p.generate(&h.invocation(), false).unwrap();
         let (_, key) = project_key(&h.invocation()).unwrap();
-        p.tick(&key).unwrap();
+        p.step(&key).unwrap();
         assert!(h.commit_draft().unwrap().message.contains("feat: first"));
         if edit {
             h.edit_commit_message("user's new draft");
         }
         p.cancel(&key);
-        p.tick(&key).unwrap();
+        p.step(&key).unwrap();
         assert_eq!(
             h.commit_draft().unwrap().message,
             if edit {
@@ -1052,13 +1067,13 @@ fn streaming_error_restores_original_and_user_edits_block_later_deltas() {
         let mut p = GitCommitAuto::default();
         p.generate(&h.invocation(), false).unwrap();
         let (_, key) = project_key(&h.invocation()).unwrap();
-        p.tick(&key).unwrap();
+        p.step(&key).unwrap();
         if !fail {
             h.edit_commit_message("manual edit");
         }
         let mut failed = false;
         while p.running.contains_key(&key) {
-            if p.tick(&key).is_err() {
+            if p.step(&key).is_err() {
                 failed = true;
             }
         }
@@ -1081,13 +1096,10 @@ fn duplicate_generate_preserves_busy_status_and_automatic_errors_end_it() {
     let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
     assert!(p.generate(&h.invocation(), false).is_err());
-    assert_eq!(
-        h.status_items()["generation"].command.as_deref(),
-        Some("cancel")
-    );
+    assert_eq!(h.status_items()["generation"].command.as_deref(), None);
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.cancel(&key);
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     h.on_fetch(|_| {
         Ok(HttpResponse {
             status: 401,
@@ -1116,7 +1128,7 @@ fn clipboard_failure_does_not_revert_completed_stream_or_break_cached_result() {
         "secrets",
         "net:api.openai.com",
     ]);
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     assert_eq!(h.commit_draft().unwrap().message, "[本次迭代] feat: update");
     assert!(p.statuses[&key].contains("复制"));
     assert!(p.generate(&h.invocation(), false).is_ok());
@@ -1130,7 +1142,7 @@ fn cancel_defers_draft_restore_to_the_original_timer_window() {
     let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
     let (_, key) = project_key(&h.invocation()).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     let original_window = h.commit_draft().unwrap();
     let mut other_window = original_window.clone();
     other_window.message = "window B user draft".into();
@@ -1140,7 +1152,7 @@ fn cancel_defers_draft_restore_to_the_original_timer_window() {
     assert_eq!(h.commit_draft().unwrap().message, other_window.message);
     // The host routes the scheduled timer back to the window that started generation.
     h.set_commit_draft(Some(original_window));
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     assert_eq!(h.commit_draft().unwrap().message, "window A original");
     assert!(p.running.is_empty());
 }
@@ -1152,7 +1164,7 @@ fn cancel_cleans_up_when_the_original_window_timer_is_gone() {
     let mut p = GitCommitAuto::default();
     p.generate(&h.invocation(), false).unwrap();
     let (_, key) = project_key(&h.invocation()).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     host::cancel_schedule(&p.running[&key].stream_timer);
     h.edit_commit_message("other window user's draft");
     p.cancel(&key);
@@ -1295,7 +1307,7 @@ fn submit_fills_without_running_host_actions_or_changing_inclusion() {
     let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.generate(&h.invocation(), false).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     let before = h.commit_draft().unwrap();
     h.on_fetch(|_| panic!("submit must not regenerate"));
     p.action("apply-body", &h.invocation()).unwrap();
@@ -1316,7 +1328,7 @@ fn global_tag_refresh_updates_owned_commit_and_preview_without_touching_manual_t
     let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.generate(&h.invocation(), false).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     p.render(VIEW, None, &h.invocation()).unwrap();
     tag_store::write(&["新迭代".into(), "手工期间".into()], "新迭代").unwrap();
     p.render(VIEW, None, &h.invocation()).unwrap();
@@ -1335,7 +1347,7 @@ fn global_tag_sync_does_not_require_opening_plugin_panel() {
     let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.generate(&h.invocation(), false).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     tag_store::write(&["跨项目".into()], "跨项目").unwrap();
     p.handle_events(&[Event::Timer(format!("tag-sync-{key}"))], &h.invocation());
     assert_eq!(h.commit_draft().unwrap().message, "[跨项目] feat: update");
@@ -1366,7 +1378,7 @@ fn official_commit_event_clears_only_matching_checked_result() {
         let mut p = GitCommitAuto::default();
         let (_, key) = project_key(&h.invocation()).unwrap();
         p.generate(&h.invocation(), false).unwrap();
-        p.tick(&key).unwrap();
+        p.step(&key).unwrap();
         h.edit_commit_message("feat: reviewed wording");
         h.set_vcs_reads(vec![log_commit("old", "previous", &[])], "", vec![], None);
         let before = "zero old Test <test@example.invalid> 100 +0000\tcommit: previous\n";
@@ -1410,7 +1422,7 @@ fn proven_commit_preserves_a_new_manual_draft() {
     let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.generate(&h.invocation(), false).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     let message = h.commit_draft().unwrap().message;
     h.set_vcs_reads(vec![log_commit("old", "previous", &[])], "", vec![], None);
     let before = "zero old Test <test@example.invalid> 100 +0000\tcommit: previous\n";
@@ -1440,7 +1452,7 @@ fn official_commit_event_preserves_new_result_and_unrelated_history() {
     let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.generate(&h.invocation(), false).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     h.set_vcs_reads(vec![log_commit("old", "previous", &[])], "", vec![], None);
     p.check("track-result", &h.commit_draft().unwrap(), &h.invocation())
         .unwrap();
@@ -1478,7 +1490,7 @@ fn first_global_tag_after_restart_updates_a_previously_untagged_draft() {
     let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.generate(&h.invocation(), false).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     assert_eq!(h.commit_draft().unwrap().message, "feat: update");
     let mut restarted = GitCommitAuto::default();
     tag_store::write(&["首次标签".into()], "首次标签").unwrap();
@@ -1496,13 +1508,13 @@ fn tag_change_during_cancelled_regeneration_is_retried_after_cleanup() {
     let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.generate(&h.invocation(), false).unwrap();
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     p.generate(&h.invocation(), true).unwrap();
     assert!(p.running.contains_key(&key));
     tag_store::write(&["最新".into()], "最新").unwrap();
     p.handle_events(&[Event::Timer(format!("tag-sync-{key}"))], &h.invocation());
     p.cancel(&key);
-    p.tick(&key).unwrap();
+    p.step(&key).unwrap();
     p.handle_events(&[Event::Timer(format!("tag-sync-{key}"))], &h.invocation());
     assert_eq!(h.commit_draft().unwrap().message, "[最新] feat: update");
 }
@@ -1961,4 +1973,194 @@ fn settings_plain_save_keychain_failure_preserves_configuration() {
     assert!(response["error"].is_string());
     assert_eq!(h.storage(), before);
     assert!(!host::secret_is_set("key-000"));
+}
+
+#[test]
+fn closing_generation_before_initial_timer_broadcasts_idle_to_other_projects() {
+    let h = setup();
+    let mut p = GitCommitAuto::default();
+    p.generate(&h.invocation(), true).unwrap();
+    let start: serde_json::Value =
+        serde_json::from_str(&h.view_messages().last().unwrap().1).unwrap();
+    assert_eq!(start["activity"]["busy"], true);
+    let root = h.invocation().project().unwrap().root().unwrap();
+    p.handle_events(&[Event::ProjectClosed(root)], &h.invocation());
+    let end: serde_json::Value =
+        serde_json::from_str(&h.view_messages().last().unwrap().1).unwrap();
+    assert_eq!(end["activity"]["busy"], false);
+    assert_eq!(end["activity"]["succeeded"], false);
+    assert!(p.running.is_empty());
+}
+
+#[test]
+fn clearing_filled_commit_resets_preview_and_cache_without_changing_global_tags() {
+    let h = setup();
+    let ctx = h.invocation();
+    let (_, key) = project_key(&ctx).unwrap();
+    let mut p = GitCommitAuto::default();
+    p.action("generate", &ctx).unwrap();
+    p.tick(&key).unwrap();
+    assert!(!load(&key).unwrap().body.is_empty());
+    assert!(!h.commit_draft().unwrap().message.is_empty());
+    h.edit_commit_message("");
+    p.handle_events(&[Event::Timer(format!("tag-sync-{key}"))], &ctx);
+    let state = load(&key).unwrap();
+    eprintln!(
+        "after clearing: body_empty={}, cache_empty={}, native_empty={}",
+        state.body.is_empty(),
+        state.request_hash.is_empty(),
+        h.commit_draft().unwrap().message.is_empty()
+    );
+    assert!(
+        state.body.is_empty(),
+        "clearing the filled draft must clear its linked preview"
+    );
+    assert!(state.request_hash.is_empty());
+    assert!(state.baseline_message.is_empty());
+    assert_eq!(state.selected, "本次迭代");
+    assert_eq!(state.tags, ["本次迭代"]);
+    assert!(h.commit_draft().unwrap().message.is_empty());
+}
+
+#[test]
+fn toolbar_generate_after_clear_requests_fresh_output_before_sync_timer() {
+    let h = setup();
+    let ctx = h.invocation();
+    let (_, key) = project_key(&ctx).unwrap();
+    let mut p = GitCommitAuto::default();
+    p.run_command("generate", &ctx, None).unwrap();
+    p.tick(&key).unwrap();
+    h.edit_commit_message("");
+    let result = p.run_command("generate", &ctx, None);
+    eprintln!("toolbar retry: {result:?}; requests={}", h.requests().len());
+    result.unwrap();
+    p.tick(&key).unwrap();
+    assert_eq!(
+        h.requests().len(),
+        2,
+        "an explicit icon click must not reuse the previous request"
+    );
+    assert_eq!(h.commit_draft().unwrap().message, "[本次迭代] feat: update");
+}
+
+#[test]
+fn reopening_commit_after_clear_can_generate_again_inside_previous_cooldown() {
+    let h = setup();
+    set_global("autoGenerate", "true");
+    let ctx = h.invocation();
+    let (_, key) = project_key(&ctx).unwrap();
+    let mut p = GitCommitAuto::default();
+    let action = Event::ActionPerformed(openidea_plugin::ActionPerformed {
+        action: "vcs.commit".into(),
+        title: "Commit".into(),
+        source: openidea_plugin::ActionSource::Menu,
+        shortcut: None,
+    });
+    for expected in 1..=2 {
+        p.handle_events(std::slice::from_ref(&action), &ctx);
+        let timer = h.fire_timer(&format!("auto-{key}")).unwrap();
+        p.handle_events(&[timer], &ctx);
+        p.tick(&key).unwrap();
+        eprintln!(
+            "open cycle {expected}: requests={}, empty={}",
+            h.requests().len(),
+            h.commit_draft().unwrap().message.is_empty()
+        );
+        assert_eq!(h.requests().len(), expected);
+        assert!(!h.commit_draft().unwrap().message.is_empty());
+        h.edit_commit_message("");
+    }
+}
+
+#[test]
+fn blank_native_draft_does_not_discard_a_preview_only_result() {
+    let h = setup();
+    let ctx = h.invocation();
+    let (_, key) = project_key(&ctx).unwrap();
+    let mut p = GitCommitAuto::default();
+    p.generate_mode(&ctx, true, false).unwrap();
+    p.tick(&key).unwrap();
+    assert!(h.commit_draft().unwrap().message.is_empty());
+    p.handle_events(&[Event::Timer(format!("tag-sync-{key}"))], &ctx);
+    assert_eq!(load(&key).unwrap().body, "feat: update");
+    assert!(load(&key).unwrap().preview_only);
+}
+
+#[test]
+fn clear_sync_preserves_nonempty_manual_drafts_and_inflight_or_independent_previews() {
+    let h = setup();
+    let ctx = h.invocation();
+    let (_, key) = project_key(&ctx).unwrap();
+    let mut p = GitCommitAuto::default();
+    p.generate(&ctx, true).unwrap();
+    p.tick(&key).unwrap();
+    h.edit_commit_message("manual draft");
+    p.sync_cleared_draft(&key).unwrap();
+    assert_eq!(load(&key).unwrap().body, "feat: update");
+    assert_eq!(h.commit_draft().unwrap().message, "manual draft");
+    p.generate(&ctx, true).unwrap();
+    h.edit_commit_message("");
+    p.sync_cleared_draft(&key).unwrap();
+    assert!(!load(&key).unwrap().body.is_empty());
+    p.tick(&key).unwrap();
+    assert!(
+        load(&key).unwrap().preview_only,
+        "failed protected fill is an independent preview"
+    );
+    p.sync_cleared_draft(&key).unwrap();
+    assert_eq!(load(&key).unwrap().body, "feat: update");
+}
+
+#[test]
+fn cleared_state_survives_instance_reclamation_and_does_not_touch_other_projects() {
+    let h = setup();
+    let ctx = h.invocation();
+    let (_, key) = project_key(&ctx).unwrap();
+    let mut p = GitCommitAuto::default();
+    p.generate(&ctx, true).unwrap();
+    p.tick(&key).unwrap();
+    h.set_project_root(Some("/other"));
+    let (_, other_key) = project_key(&h.invocation()).unwrap();
+    save(&other_key, &load(&key).unwrap()).unwrap();
+    h.set_project_root(Some("/project"));
+    h.edit_commit_message("  \n");
+    let mut reclaimed = GitCommitAuto::default();
+    reclaimed.handle_events(&[Event::Timer(format!("tag-sync-{key}"))], &h.invocation());
+    assert!(load(&key).unwrap().body.is_empty());
+    assert_eq!(load(&other_key).unwrap().body, "feat: update");
+    let snapshot = frame(&mut reclaimed, &h, serde_json::json!({"type":"ready"}));
+    assert_eq!(snapshot["state"]["body"], "");
+    assert_eq!(snapshot["state"]["preview"], "");
+}
+
+#[test]
+fn failed_auto_generation_still_has_cooldown_and_manual_retry_is_not_blocked() {
+    let h = setup();
+    let ctx = h.invocation();
+    let (_, key) = project_key(&ctx).unwrap();
+    let mut p = GitCommitAuto::default();
+    set_global("autoGenerate", "true");
+    h.on_fetch(|_| Err(Error::Failed("connection failed".into())));
+    let action = Event::ActionPerformed(openidea_plugin::ActionPerformed {
+        action: "vcs.commit".into(),
+        title: "Commit".into(),
+        source: openidea_plugin::ActionSource::Menu,
+        shortcut: None,
+    });
+    for _ in 0..2 {
+        p.handle_events(std::slice::from_ref(&action), &ctx);
+        let timer = h.fire_timer(&format!("auto-{key}")).unwrap();
+        p.handle_events(&[timer], &ctx);
+    }
+    assert_eq!(
+        h.requests().len(),
+        1,
+        "repeated failed auto opens must not flood the API"
+    );
+    assert!(p.action("generate", &ctx).is_err());
+    assert_eq!(
+        h.requests().len(),
+        2,
+        "manual retry bypasses automatic cooldown"
+    );
 }

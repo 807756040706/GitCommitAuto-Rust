@@ -218,5 +218,13 @@
   "允许 API 连接": "Allow API connection",
   "权限请求已完成。若已选择始终允许，请返回设置重新校验并保存。": "Permission request finished. If you chose Always allow, return to Settings and validate again.",
   "请点击通知中的允许 API 连接，选择始终允许后重新校验；配置尚未保存。": "Click Allow API connection in the notification, choose Always allow, then validate again. The configuration has not been saved.",
-  "请从设置校验通知中允许 API 连接": "Allow the API connection from the settings validation notification"
+  "请从设置校验通知中允许 API 连接": "Allow the API connection from the settings validation notification",
+  "请在 OpenIDEA 底部任务进度中取消": "Cancel using the task progress at the bottom of OpenIDEA",
+  "标签将在生成完成后应用": "The last selected tag will apply after generation",
+  "操作将在生成完成后执行": "This action will run after generation",
+  "等待中的操作过多，请在生成完成后重试": "Too many queued actions. Retry after generation.",
+  "正在连接生成服务；请在底部任务进度中取消": "Connecting; cancel using the task progress at the bottom",
+  "按模型返回的数据实时更新；请在底部任务进度中取消": "Showing real API output; cancel using the task progress at the bottom",
+  "接收真实模型输出；请在底部任务进度中取消": "Receiving real API output; cancel using the task progress at the bottom",
+  "正在接收模型输出；请在 OpenIDEA 底部任务进度中取消": "Receiving model output; cancel using the task progress at the bottom of OpenIDEA"
 }

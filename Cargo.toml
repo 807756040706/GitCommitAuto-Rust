@@ -1,6 +1,6 @@
 [package]
 name = "git-commit-auto"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 license = "MIT"
 description = "Git Commit Auto for standard OpenIDEA: custom APIs and global iteration tags"

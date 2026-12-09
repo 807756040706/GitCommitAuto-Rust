@@ -92,7 +92,6 @@ fn row_delete_targets_clicked_tag_even_after_selection_changes() {
     state.selected = "B".into();
     tag_store::write(&state.tags, &state.selected).unwrap();
     save(&key, &state).unwrap();
-    h.answer_next_prompt(Some(&[]));
     let reply = frame(
         &mut p,
         &h,
@@ -107,13 +106,10 @@ fn row_delete_targets_clicked_tag_even_after_selection_changes() {
         serde_json::json!({"type":"deleteTag","value":"A"}),
     );
     assert!(reply["error"].as_str().unwrap().contains("标签已变化"));
-    h.answer_next_prompt(None);
-    frame(
-        &mut p,
-        &h,
-        serde_json::json!({"type":"deleteTag","value":"B"}),
-    );
-    assert_eq!(load(&key).unwrap().tags, ["B"]);
+    let added = frame(&mut p, &h, serde_json::json!({"type":"addTag","value":"A"}));
+    assert!(added["error"].is_null());
+    assert_eq!(load(&key).unwrap().tags, ["B", "A"]);
+    assert_eq!(load(&key).unwrap().selected, "A");
 }
 
 #[test]
@@ -2163,4 +2159,16 @@ fn failed_auto_generation_still_has_cooldown_and_manual_retry_is_not_blocked() {
         2,
         "manual retry bypasses automatic cooldown"
     );
+}
+
+#[test]
+fn panel_sync_recovers_state_without_automatic_generation() {
+    let h = setup();
+    set_global("panelAutoGenerate", "true");
+    let mut p = GitCommitAuto::default();
+    let reply = frame(&mut p, &h, serde_json::json!({"type":"sync"}));
+    assert!(reply["error"].is_null());
+    assert_eq!(reply["state"]["busy"], false);
+    assert!(p.running.is_empty());
+    assert!(h.requests().is_empty());
 }

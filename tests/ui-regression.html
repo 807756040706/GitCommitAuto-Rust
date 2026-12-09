@@ -1,9 +1,10 @@
 <!doctype html>
 <html lang="zh"><meta charset="utf-8"><title>GitCommitAuto UI regression</title>
 <style>body{font:14px system-ui}iframe{width:340px;height:760px;border:1px solid #ddd}pre{white-space:pre-wrap}</style>
-<pre id="result">Running…</pre><iframe title="实际插件面板测试"></iframe>
+<pre id="result">Running…</pre><iframe title="实际插件面板测试" sandbox="allow-scripts allow-same-origin"></iframe>
 <script>
 // A mock of the documented host bridge, running the real panel source in a browser.
+// Same-origin is test-only for DOM assertions; forms and browser dialogs stay blocked.
 // No model requests, clipboard writes or real Git mutations are made here.
 function bridge(initialError) {
   const realTimer = window.setTimeout;
@@ -15,6 +16,8 @@ function bridge(initialError) {
     emit(extra={}) { receive(JSON.stringify({project:'test-project',epoch:this.epoch,serial:++this.serial,state:this.state,...extra})); },
     input(value) { const el=document.getElementById('body');el.value=value;el.dispatchEvent(new Event('input',{bubbles:true})); }
   };
+  const realInterval = window.setInterval;
+  window.setInterval = (fn, ms, ...args) => ms === 5000 ? (testHost.syncNow = fn, 0) : realInterval(fn, ms, ...args);
   window.openidea = {
     onMessage: fn => receive=fn,
     postMessage: text => {
@@ -27,6 +30,7 @@ function bridge(initialError) {
         if(e.type==='addTag'){if(!s.tags.includes(e.value))s.tags.push(e.value);s.selected=e.value;}
         if(e.type==='deleteTag'){s.tags=s.tags.filter(t=>t!==e.value);if(s.selected===e.value)s.selected='';}
         if(e.type==='action'&&e.action==='cancel')s.busy=false;
+        if(e.type==='action'&&e.action==='generate'&&h.reclaimOnGenerate){h.reclaimOnGenerate=false;h.epoch='new-generator';h.serial=0;s.busy=true;h.emit({state:null,activity:{busy:true,succeeded:null}});}
         if(e.type==='action'&&['apply','apply-body'].includes(e.action))h.applied=e.action==='apply'&&s.mergeTag&&s.selected?`[${s.selected}] ${s.body}`:s.body;
         s.preview=s.body?`[${s.selected}] ${s.body}`:'';
         h.emit({id:r.id,client:r.client});
@@ -69,11 +73,27 @@ function bridge(initialError) {
   await wait(()=>d.querySelectorAll('.tag').length===2 && d.getElementById('add').getAttribute('aria-disabled')==='false');
   check(d.querySelector('.tag')===firstRow,'adding a tag recreated existing rows');
   h.input('docs: dirty before delete');h.delay=50;
-  d.querySelector('.tag.selected button').click();h.state.selected='验收';h.emit();
+  d.querySelector('.tag.selected button').click();
+  check(!d.getElementById('delete-confirm').hidden,'delete confirmation missing');
+  d.getElementById('delete-no').click();
+  check(!h.calls.some(r=>r.event.type==='deleteTag'),'cancelled deletion reached host');
+  d.querySelector('.tag.selected button').click();d.getElementById('delete-yes').click();h.state.selected='验收';h.emit();
   await wait(()=>d.querySelectorAll('.tag').length===1 && d.getElementById('add').getAttribute('aria-disabled')==='false');h.delay=5;
   check(h.calls.some(r=>r.event.type==='deleteTag'&&r.event.value==='第二个标签'),'row delete lost its target during a slow save');
   check(d.querySelector('.tag')===firstRow,'deleting a tag recreated surviving rows');
   passed.push('IDEA sections, distinct submit actions and stable tag rows');
+  const input=d.getElementById('new-tag');input.value='视频剪辑优化';
+  input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true}));
+  check(!h.calls.some(r=>r.event.type==='addTag'&&r.event.value===input.value),'IME confirmation added a partial tag');
+  d.getElementById('add').click();await wait(()=>h.state.tags.includes('视频剪辑优化') && d.getElementById('add').getAttribute('aria-disabled')==='false');
+  d.querySelector('.tag.selected button').click();d.getElementById('delete-yes').click();
+  await wait(()=>!h.state.tags.includes('视频剪辑优化') && d.getElementById('add').getAttribute('aria-disabled')==='false');
+  input.value='视频剪辑优化';input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+  await wait(()=>h.state.tags.includes('视频剪辑优化') && d.getElementById('add').getAttribute('aria-disabled')==='false');
+  check(h.state.tags.filter(t=>t==='视频剪辑优化').length===1,'deleted tag could not be re-added exactly once');
+  passed.push('sandboxed add, IME guard, inline cancel/confirm and deleted-name reuse');
+  h.state.selected='验收';h.emit();
+
   const english=await (await fetch('../locales/en.json')).json();
   h.state.locale='en';h.state.translations=english;h.emit();
   check(d.querySelector('[data-action=settings]').textContent==='Settings','settings entry does not follow host locale');
@@ -185,6 +205,93 @@ function bridge(initialError) {
   passed.push('real stream deltas render immediately and ignore stale or completed updates');
   w=await boot(true);d=w.document;check(!d.getElementById('reconnect').hidden&&!d.getElementById('reconnect').disabled,'initial error cannot reconnect');
   d.getElementById('reconnect').click();await wait(()=>d.getElementById('status').textContent==='ready');passed.push('initial handshake failure recovery');
+
+            w = await boot();
+            h = w.testHost;
+            d = w.document;
+            h.state.busy = true;
+            h.emit();
+            d.querySelector("[data-action=settings]").click();
+            d.querySelector("[data-action=copy-body]").click();
+            d.querySelector("[data-action=apply]").click();
+            h.state.busy = false;
+            h.state.generationSucceeded = true;
+            h.emit({ state: null, activity: { busy: false, succeeded: true } });
+            await wait(
+                () =>
+                    h.calls.some((r) => r.event.action === "apply") &&
+                    d
+                        .querySelector("[data-action=apply]")
+                        .getAttribute("aria-disabled") === "false",
+            );
+            check(
+                d.querySelector("[data-action=cancel]").hidden,
+                "completion activity left panel busy",
+            );
+            check(
+                ["settings", "copy-body", "apply"].every((a) =>
+                    h.calls.some((r) => r.event.action === a),
+                ),
+                "queued buttons stayed blocked after completion",
+            );
+            passed.push(
+                "generation completion without a render unlocks settings, copy and submit",
+            );
+            h.state.busy = true;
+            h.emit();
+            const callsBeforeRestart = h.calls.length;
+            d.querySelector("[data-action=settings]").click();
+            h.epoch = "restarted";
+            h.serial = 0;
+            h.state.busy = false;
+            h.state.generationSucceeded = null;
+            h.syncNow();
+            await wait(() => d.querySelector("[data-action=cancel]").hidden);
+            check(
+                !h.calls
+                    .slice(callsBeforeRestart)
+                    .some((r) => r.event.type === "action"),
+                "restart replayed a queued mutation",
+            );
+            check(
+                h.calls
+                    .slice(callsBeforeRestart)
+                    .every((r) => r.event.type === "sync"),
+                "recovery sent a ready that could regenerate",
+            );
+            d.querySelector("[data-action=settings]").click();
+            await wait(() =>
+                h.calls
+                    .slice(callsBeforeRestart)
+                    .some((r) => r.event.action === "settings"),
+            );
+            passed.push(
+                "read-only heartbeat recovers a restarted actor and discards old queued actions",
+            );
+            w = await boot();
+            h = w.testHost;
+            d = w.document;
+            h.reclaimOnGenerate = true;
+            d.querySelector("[data-action=generate]").click();
+            await wait(
+                () =>
+                    !d.querySelector("[data-action=cancel]").hidden &&
+                    d.getElementById("add").getAttribute("aria-disabled") ===
+                        "false",
+            );
+            check(
+                !d.getElementById("status").classList.contains("error"),
+                "new actor activity rejected its live request",
+            );
+            d.querySelector("[data-action=copy]").click();
+            h.state.busy = false;
+            h.state.generationSucceeded = true;
+            h.emit({ state: null, activity: { busy: false, succeeded: true } });
+            await wait(() => h.calls.some((r) => r.event.action === "copy"));
+            passed.push(
+                "new actor activity before generation acknowledgement preserves the live request",
+            );
+
   window.testResults={passed};result.textContent=passed.map(s=>'PASS: '+s).join('\n');
 })().catch(error=>{window.testResults={error:String(error)};document.getElementById('result').textContent='FAIL: '+error;});
 </script></html>

@@ -1136,13 +1136,14 @@ impl GitCommitAuto {
 
     fn frame_event(&mut self, event: ui::Event, ctx: &Invocation) -> Result<(), Error> {
         let (_, key) = project_key(ctx)?;
-        if !matches!(event, ui::Event::Ready)
+        if !matches!(event, ui::Event::Ready | ui::Event::Sync)
             && !matches!(&event, ui::Event::Action { action } if action == "cancel")
             && self.running.contains_key(&key)
         {
             return Err("生成期间不能修改内容，请先取消".into());
         }
         match event {
+            ui::Event::Sync => Ok(()),
             ui::Event::Ready => {
                 if settings::boolean("panelAutoGenerate").unwrap_or(false)
                     && !self.running.contains_key(&key)
@@ -1179,17 +1180,13 @@ impl GitCommitAuto {
                 if !state.tags.contains(&value) {
                     return Err("标签已变化，请检查后重试".into());
                 }
-                if confirm(
-                    "删除迭代标签",
-                    &format!("{} \"{value}\"?", i18n::text("删除")),
-                )? {
-                    state.tags.retain(|tag| tag != &value);
-                    if state.selected == value {
-                        state.selected.clear();
-                    }
-                    tag_store::write(&state.tags, &state.selected)?;
-                    self.sync_tag(&key, &mut state);
+                // Confirmation is rendered inside the sandboxed HTML panel.
+                state.tags.retain(|tag| tag != &value);
+                if state.selected == value {
+                    state.selected.clear();
                 }
+                tag_store::write(&state.tags, &state.selected)?;
+                self.sync_tag(&key, &mut state);
                 Ok(())
             }
         }

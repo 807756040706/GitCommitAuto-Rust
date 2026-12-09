@@ -34,6 +34,8 @@
   .tag-delete { visibility: hidden; border: 0; background: transparent; color: var(--openidea-fg-muted); font-size: 11px; min-height: 20px; padding: 2px 6px; }
   .tag.selected .tag-delete { visibility: visible; }
   .tag-delete:hover:not(:disabled) { color: var(--openidea-danger); background: transparent; }
+  #delete-confirm { overflow-wrap: anywhere; padding: 4px 0; }
+  #delete-confirm button { margin-left: 6px; }
   .add-row { display: flex; gap: 5px; }
   #new-tag { flex: 1; width: 0; }
   textarea { display: block; width: 100%; flex: 1; min-height: 48px; resize: none; padding: 0; border: 0; border-radius: 0; background: var(--openidea-bg-input); line-height: 1.4; overflow-wrap: anywhere; font-family: var(--openidea-font-mono, monospace); font-size: 12px; }
@@ -52,7 +54,8 @@
   <div class="sections" id="sections">
     <fieldset><legend>标签</legend>
       <div id="tags" role="radiogroup" aria-label="迭代标签"></div>
-      <form id="add-form" class="add-row"><input id="new-tag" type="text" placeholder="输入标签名称..." aria-label="标签名称" autocomplete="off"><button id="add" type="submit">添加</button></form>
+      <div id="delete-confirm" hidden role="group" aria-label="删除迭代标签"><span id="delete-target"></span><button id="delete-yes" type="button">删除</button><button id="delete-no" type="button">取消</button></div>
+      <div class="add-row"><input id="new-tag" type="text" placeholder="输入标签名称..." aria-label="标签名称" autocomplete="off"><button id="add" type="button">添加</button></div>
     </fieldset>
     <div class="splitter" role="separator" aria-orientation="horizontal" aria-label="调整标签区域高度" tabindex="0" data-split="0"></div>
     <fieldset><legend>不拼接标签</legend>
@@ -79,7 +82,7 @@
     locale = s.locale; translations = s.translations || {}; document.documentElement.lang = locale;
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let n; n = walker.nextNode();) {
-      if (n.parentElement.closest('script,style,#tags,#branch,#status,textarea')) continue;
+      if (n.parentElement.closest('script,style,#tags,#delete-target,#branch,#status,textarea')) continue;
       const original = originals.get(n) || n.textContent; originals.set(n,original);
       const key = original.trim(); if (key) n.textContent = original.replace(key,t(key));
     }
@@ -104,7 +107,15 @@
   const retiredEpochs = new Set();
   const pending = new Map();
   const deferred = [];
-  let queuedTag, actorBusy = false, activitySerial = 0;
+  let queuedTag, actorBusy = false, activitySerial = 0, syncing = false, deleteTarget;
+  function closeDelete() { deleteTarget = undefined; $('delete-confirm').hidden = true; }
+  async function synchronize() {
+    if (syncing) return;
+    syncing = true;
+    try { await request({type:'sync'}); }
+    catch (e) { lastError = e.message; controls(); }
+    finally { syncing = false; }
+  }
   function showSelection() {
     const selected = queuedTag ?? state?.selected;
     for (const [tag, row] of tagRows) {
@@ -210,14 +221,16 @@
           const text = document.createElement('span'); text.textContent = tag;
           const remove = document.createElement('button'); remove.className = 'tag-delete'; remove.textContent = t('删除');
           remove.setAttribute('aria-label', `${t('删除')} ${tag}`);
-          remove.addEventListener('click', () => transact(async () => {
-            await flushBody(); await request({type:'deleteTag', value:tag});
-          }));
+          remove.addEventListener('click', () => {
+            deleteTarget = tag; $('delete-target').textContent = tag;
+            $('delete-confirm').hidden = false; $('delete-no').focus();
+          });
           label.append(radio, text); row.append(label, remove); tagRows.set(tag, row);
         }
         if ($('tags').children[index] !== row) $('tags').insertBefore(row, $('tags').children[index] || null);
       });
     }
+    if (deleteTarget && !s.tags.includes(deleteTarget)) closeDelete();
     showSelection();
     // A slow response must never overwrite text typed after its request.
     if (!dirty && $('body').value !== s.body) $('body').value = s.body;
@@ -228,7 +241,7 @@
   function acceptEpoch(next) {
     if (retiredEpochs.has(next)) return false;
     if (next !== epoch) {
-      if (epoch !== undefined) retiredEpochs.add(epoch);
+      if (epoch !== undefined) { retiredEpochs.add(epoch); closeDelete(); }
       epoch = next; serial = 0; activitySerial = 0;
       deferred.length = 0; queuedTag = undefined;
     }
@@ -239,6 +252,7 @@
     if (message.activity && acceptEpoch(message.epoch) && message.serial > activitySerial) {
       activitySerial = message.serial; actorBusy = message.activity.busy;
       if (message.activity.succeeded === false) { deferred.length = 0; queuedTag = undefined; showSelection(); }
+      if (!actorBusy && state?.busy) synchronize();
       controls(); queueMicrotask(scheduleDeferred);
       return;
     }
@@ -287,12 +301,21 @@
     dirty = true; editRevision++; preview(); controls(); clearTimeout(saveTimer);
     saveTimer = setTimeout(() => { if (!working) transact(flushBody, false); }, 300);
   });
-  $('add-form').addEventListener('submit', e => {
-    e.preventDefault(); const value = $('new-tag').value;
+  function addTag() {
+    const value = $('new-tag').value;
     transact(async () => { await flushBody(); await request({type:'addTag', value}); if ($('new-tag').value === value) $('new-tag').value = ''; });
+  }
+  $('add').addEventListener('click', addTag);
+  $('new-tag').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); addTag(); }
+  });
+  $('delete-no').addEventListener('click', closeDelete);
+  $('delete-yes').addEventListener('click', () => {
+    const value = deleteTarget; closeDelete();
+    if (value !== undefined) transact(async () => { await flushBody(); await request({type:'deleteTag', value}); });
   });
   $('reconnect').addEventListener('click', () => transact(async () => {
-    await request({type:'ready'}); $('reconnect').hidden = true;
+    await request({type:'sync'}); $('reconnect').hidden = true;
   }));
   for (const button of document.querySelectorAll('[data-action]')) button.addEventListener('click', () => transact(async () => {
     if (button.dataset.action !== 'cancel') await flushBody();
@@ -323,6 +346,8 @@
       splitter.addEventListener('pointermove', move); splitter.addEventListener('lostpointercapture', end);
     });
   }
+  // Read-only recovery bypasses the mutation queue, including after an actor restart.
+  setInterval(() => { if (state?.busy || actorBusy || working) synchronize(); }, 5000);
   controls();
   transact(() => request({type:'ready'}));
 })();

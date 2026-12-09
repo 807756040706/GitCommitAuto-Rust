@@ -105,6 +105,15 @@
   const pending = new Map();
   const deferred = [];
   let queuedTag, actorBusy = false, activitySerial = 0;
+  function showSelection() {
+    const selected = queuedTag ?? state?.selected;
+    for (const [tag, row] of tagRows) {
+      const checked = tag === selected;
+      row.querySelector('input').checked = checked;
+      row.classList.toggle('selected', checked);
+      row.querySelector('button').tabIndex = checked ? 0 : -1;
+    }
+  }
   function scheduleDeferred() {
     if (working || !state || state.busy || actorBusy || lastError) return;
     // One final tag choice is applied before dependent copy/submit actions.
@@ -113,9 +122,6 @@
       transact(async () => { await flushBody(); await request({type:'field', field:'tag', value:tag}); });
     } else if (deferred.length) {
       const next = deferred.shift(); transact(next.work, next.freeze);
-    }
-    .tag.selected .tag-delete {
-        visibility: visible;
     }
   }
   function request(event) {
@@ -179,7 +185,7 @@
   }
   function update(s) {
     translate(s);
-    if (state?.busy && !s.busy && s.generationSucceeded !== true) deferred.length = 0;
+    if (state?.busy && !s.busy && s.generationSucceeded !== true) { deferred.length = 0; queuedTag = undefined; }
     actorBusy = s.actorBusy ?? s.busy;
     state = s;
     if ($('branch').textContent !== s.branch) $('branch').textContent = s.branch;
@@ -232,7 +238,7 @@
     let message; try { message = JSON.parse(text); } catch { return; }
     if (message.activity && acceptEpoch(message.epoch) && message.serial > activitySerial) {
       activitySerial = message.serial; actorBusy = message.activity.busy;
-      if (message.activity.succeeded === false) deferred.length = 0;
+      if (message.activity.succeeded === false) { deferred.length = 0; queuedTag = undefined; showSelection(); }
       controls(); queueMicrotask(scheduleDeferred);
       return;
     }

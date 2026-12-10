@@ -27,23 +27,25 @@ Git Commit Auto 是为 OpenIDEA 开发的 AI 提交信息自动生成与自定�
 
 ### 界面预览
 
+点击截图可查看原图。
+
 **自动生成与 API 设置**
 
 在设置中启用「面板自动生成」或「提交窗口自动填充」，按工作习惯自动生成提交信息；也可开启自动复制、切换标签拼接方式，并配置 API 与自定义提示词。通过快捷键或菜单打开 Commit 时，自动填充只处理空白消息，保留已有手动草稿。
 
-![自动生成、API 配置与自定义提示词设置](./docs/screenshots/settings.png)
+[![自动生成、API 配置与自定义提示词设置](https://raw.githubusercontent.com/807756040706/GitCommitAuto-Rust/main/docs/screenshots/settings.png)](https://raw.githubusercontent.com/807756040706/GitCommitAuto-Rust/main/docs/screenshots/settings.png)
 
 **自定义场景与需求迭代标签**
 
 为日常维护、紧急修复、不同项目或需求迭代创建自定义标签。标签在项目间共享，选中后可将 `[标签]` 前缀与生成正文组合，分别预览、复制或填入 Commit。右上角「设置」打开配置面板。
 
-![自定义标签与正文、带标签预览面板](./docs/screenshots/iteration-tags.png)
+[![自定义标签与正文、带标签预览面板](https://raw.githubusercontent.com/807756040706/GitCommitAuto-Rust/main/docs/screenshots/iteration-tags.png)](https://raw.githubusercontent.com/807756040706/GitCommitAuto-Rust/main/docs/screenshots/iteration-tags.png)
 
 **Commit 工具栏生成入口**
 
 在 Commit 面板勾选要提交的变更后，点击箭头标出的 Git Commit Auto 图标，手动生成提交信息。截图展示按钮位置；没有勾选变更时不会生成。
 
-![Commit 消息工具栏中的 Git Commit Auto 生成按钮](./docs/screenshots/commit-toolbar.png)
+[![Commit 消息工具栏中的 Git Commit Auto 生成按钮](https://raw.githubusercontent.com/807756040706/GitCommitAuto-Rust/main/docs/screenshots/commit-toolbar.png)](https://raw.githubusercontent.com/807756040706/GitCommitAuto-Rust/main/docs/screenshots/commit-toolbar.png)
 
 <a id="zh-tw"></a>
 
@@ -89,23 +91,25 @@ This version targets official OpenIDEA 0.1.58, plugin API 1.21, without modifyin
 
 ### Screenshots
 
+Click a screenshot to view the full-size image.
+
 **Automatic generation and API settings**
 
 Enable Generate when the panel opens or automatic Commit filling to match your workflow. Configure automatic copying, tag prefixes, API profiles and a custom prompt in the same settings panel. When Commit opens through a shortcut or menu, automatic filling only handles an empty message and preserves existing manual drafts.
 
-![Automatic generation, API configuration and custom prompt settings (Chinese interface)](./docs/screenshots/settings.png)
+[![Automatic generation, API configuration and custom prompt settings (Chinese interface)](https://raw.githubusercontent.com/807756040706/GitCommitAuto-Rust/main/docs/screenshots/settings.png)](https://raw.githubusercontent.com/807756040706/GitCommitAuto-Rust/main/docs/screenshots/settings.png)
 
 **Custom tags for workflows and requirement iterations**
 
 Create tags for maintenance, hotfixes, different projects or feature iterations. Tags are shared across projects. Optionally combine the selected `[tag]` prefix with the generated body, then preview, copy or fill either version into Commit. Open configuration using Settings in the top-right corner.
 
-![Custom iteration tags, message body and tagged preview (Chinese interface)](./docs/screenshots/iteration-tags.png)
+[![Custom iteration tags, message body and tagged preview (Chinese interface)](https://raw.githubusercontent.com/807756040706/GitCommitAuto-Rust/main/docs/screenshots/iteration-tags.png)](https://raw.githubusercontent.com/807756040706/GitCommitAuto-Rust/main/docs/screenshots/iteration-tags.png)
 
 **Generate from the Commit toolbar**
 
 Check the changes you want to commit, then click the Git Commit Auto icon marked by the arrow to generate a message manually. This screenshot shows the button location; generation requires checked changes.
 
-![Git Commit Auto generation button in the Commit message toolbar (Chinese interface)](./docs/screenshots/commit-toolbar.png)
+[![Git Commit Auto generation button in the Commit message toolbar (Chinese interface)](https://raw.githubusercontent.com/807756040706/GitCommitAuto-Rust/main/docs/screenshots/commit-toolbar.png)](https://raw.githubusercontent.com/807756040706/GitCommitAuto-Rust/main/docs/screenshots/commit-toolbar.png)
 
 <a id="ko"></a>
 

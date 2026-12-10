@@ -1,97 +1,148 @@
 id = "zhanghl.git-commit-auto"
 name = "Git Commit Auto"
-version = "1.1.1"
+version = "1.1.2"
+change-notes-file = "CHANGELOG.md"
 description = """
-中文概览
-Git Commit Auto 为 OpenIDEA 提供 AI 自动生成提交信息与自定义迭代标签，让日常开发、问题修复和需求迭代的提交记录更清晰。
+## 简体中文
 
-• 自动生成：可在打开插件面板时自动生成，或通过快捷键、菜单打开 Commit 窗口时，为空白提交消息自动生成并填入；也支持随时手动生成。
-• 自定义标签：按业务场景、项目阶段或需求迭代创建标签，如「日常维护」「紧急修复」「订单重构 2.0」。标签全局共享，可切换是否添加 [标签] 前缀，适配不同场景和不同需求迭代。
-• 只分析本次勾选的文件与代码片段，默认生成 Conventional Commits 格式的信息。
-• 实时流式显示模型输出，支持取消；正文与带标签预览分别展示，可复制或填入 Commit。
-• 支持多套自定义 OpenAI Chat Completions 兼容 API 配置、自定义提示词和独立的中英文提交信息语言。
-• 自动生成与标签同步保留手动修改的草稿；API 密钥保存在操作系统密钥链中。
+在 OpenIDEA 中，根据勾选的代码变更生成 AI 提交信息，用自定义迭代标签区分日常维护、问题修复和不同需求。
 
-使用方法：打开面板「设置」，新增 API 配置并校验保存；在 Commit 中勾选变更，选择标签，生成并检查后填入提交消息。
-自动操作需在设置中启用。直接点击 Commit 侧栏图标不会触发 Commit 自动填充监听。「提交」按钮会完整替换消息；获得可选 IDE 命令权限后可打开并聚焦侧栏式 Commit，实际提交由你完成。
-兼容官方 OpenIDEA 0.1.58 / 插件 API 1.21。
+### 主要功能
 
-[查看使用说明与版本记录](https://github.com/807756040706/GitCommitAuto-Rust#readme)
+- **按需自动生成**：可在打开插件面板时自动生成，或通过快捷键、菜单打开 Commit（提交）窗口时，为空白消息生成并填入；也支持手动生成。
+- **自定义迭代标签**：为日常维护、紧急修复或「订单重构 2.0」等需求创建标签，在所有项目中共享，可选择是否添加 `[标签]` 前缀。
+- **只分析勾选的变更**：根据选中的文件与代码片段生成信息，默认提示词采用 Conventional Commits 规范。
+- **实时输出与独立预览**：随模型返回内容显示正文，支持取消；正文和带标签预览均可单独复制或填入提交窗口。
+- **多套 API 配置**：接入兼容 OpenAI Chat Completions 的服务，自定义地址、模型和提示词，按需切换配置。
+- **语言与操作偏好**：界面跟随 IDE 语言，提交信息可独立选择中文或英文；支持生成后自动复制。
+- **保护手动草稿**：自动生成和标签切换不会覆盖手动修改的提交信息，API 密钥保存在操作系统密钥链中。
 
-English overview
-Git Commit Auto brings automatic AI commit messages and custom iteration tags to OpenIDEA, keeping everyday development, bug fixes and feature iterations easy to track.
+### 快速开始
 
-• Automatic generation: optionally generate when the plugin panel opens, or generate and fill an empty message when Commit opens through a shortcut or menu. Manual generation is always available.
-• Custom tags: create labels for different workflows, project phases or requirement iterations, such as “Maintenance”, “Hotfix” and “Order refactor 2.0”. Tags are shared across projects; optionally prepend [tag] and switch labels as your work changes.
-• Analyze only checked files and hunks, with Conventional Commits requested by the default prompt.
-• View real streaming output and cancel generation. Copy or fill the message body or its tagged preview separately.
-• Keep multiple custom OpenAI-compatible Chat Completions configurations, customize the system prompt and choose Chinese or English messages independently of the IDE language.
-• Automatic updates preserve manual drafts. API keys stay in the operating system keychain.
+1. 打开插件面板的「设置」，新增 API 配置并点击「校验并保存」。
+2. 在 Commit 窗口勾选本次要提交的文件或代码片段，按需选择迭代标签。
+3. 生成并检查结果，复制或填入提交信息，再由你确认实际提交。
 
-Getting started: open Settings from the panel, add and validate an API configuration, check changes in Commit, choose a tag, generate, review and fill the message.
-Enable automatic actions in Settings. Clicking the Commit sidebar stripe directly does not trigger the automatic-fill listener. Submit replaces the entire message and can open and focus non-modal Commit with optional IDE command permission; you perform the actual commit.
-Compatible with official OpenIDEA 0.1.58 / plugin API 1.21.
+### 使用说明
 
-[Read the user guide and version history](https://github.com/807756040706/GitCommitAuto-Rust#readme)
+自动生成等可选操作需在设置中启用；直接点击 Commit 侧栏图标不会触发提交窗口自动填充。「保存」只保存配置，「校验并保存」会先测试连接。
+
+**插件中的「提交」按钮会完整替换 Commit 消息，不执行 Git 提交或推送。** 授予可选的「执行 IDE 命令」权限后，可自动打开并聚焦侧栏式 Commit；独立弹窗模式下需手动打开。
+
+生成时，勾选的变更与提示词会发送到你配置的 API 服务；连接校验不发送项目内容。适配官方 OpenIDEA 0.1.58，插件 API 1.21。
+
+[使用说明与界面预览](https://github.com/807756040706/GitCommitAuto-Rust#zh-cn)
+
+## English
+
+Generate AI commit messages from checked changes in OpenIDEA. Use custom iteration tags to organize everyday maintenance, bug fixes and feature work.
+
+### Features
+
+- **Optional automatic generation**: generate when the plugin panel opens, or generate and fill an empty message when Commit opens through a shortcut or menu. Manual generation is also available.
+- **Custom iteration tags**: create labels such as Maintenance, Hotfix or Order refactor 2.0, share them across projects and optionally prepend `[tag]` to your message.
+- **Checked changes only**: analyze selected files and hunks. The default prompt requests Conventional Commits messages.
+- **Live output and separate previews**: read the response as it arrives and cancel when needed. Copy or fill either the message body or its tagged preview.
+- **Multiple API configurations**: connect to OpenAI Chat Completions compatible services with your own endpoint, model and prompt, and switch configurations as needed.
+- **Language and workflow preferences**: follow the IDE language for the UI, choose Chinese or English for generated messages independently, and optionally copy results automatically.
+- **Manual draft protection**: automatic generation and tag changes preserve manually edited commit messages. API keys stay in the operating system keychain.
+
+### Getting started
+
+1. Open Settings in the plugin panel, add an API configuration and select Validate and save.
+2. Check the files or hunks to include in Commit, then choose an iteration tag if needed.
+3. Generate and review the result, copy or fill the message, then confirm the actual commit yourself.
+
+### Usage notes
+
+Enable optional automatic actions in Settings. Clicking the Commit sidebar icon directly does not trigger automatic filling. Save stores the configuration; Validate and save tests the connection first.
+
+**Submit in the plugin replaces the entire Commit message; it does not commit or push.** With optional Execute IDE commands permission, it opens and focuses the Commit tool window. Modal Commit must be opened manually.
+
+Generation sends checked changes and prompts to your configured API service. Connection validation sends no project content. Compatible with official OpenIDEA 0.1.58, plugin API 1.21.
+
+[User guide and screenshots](https://github.com/807756040706/GitCommitAuto-Rust#en)
 """
 change-notes = """
-中文更新记录
+## 简体中文
 
-1.1.1
-• 新增：填入消息后可自动打开并聚焦侧栏式 Commit 窗口，需授予可选 IDE 命令权限。
-• 改进：重新打开插件面板时恢复自动生成检测，复用未变化的请求结果，并保护手动草稿。
-• 改进：设置改为弹出面板，固定显示取消、保存、关闭按钮，增加未保存修改提示；保存成功后关闭。
+### 1.1.2
 
-1.1.0
-• 改进：正文与预览改为只读，显式填入时完整替换 Commit 消息；自动更新继续保护手动草稿。
-• 修复：面板渲染与草稿同步时机，提高初始化和显示稳定性。
-• 修复：成功提交后的预览清理；剩余勾选文件不再阻止旧结果清理，同时保留新的手动草稿和生成结果。
+- 补充插件市场中英文概览，集中介绍自动生成、迭代标签、API 配置和使用方法。
+- 新增中英文版本日志，可在「新功能」页查看各版本的主要变化。
+- 补充设置与操作截图，修复 Codeup 中的 README 图片链接，并支持点击查看原图。
 
-1.0.2
-• 新增：面板内删除标签确认，支持取消和 Escape 关闭。
-• 修复：标签添加与重新添加流程，适配宿主沙箱。
-• 改进：生成结束后刷新面板状态；插件重启后通过只读同步恢复面板，不重放操作。
+### 1.1.1
 
-1.0.1
-• 改进：连续读取真实 SSE 输出，支持原生任务取消，并向其他项目面板同步生成状态。
-• 改进：清空已填入的 Commit 消息时，同步清理关联预览与生成缓存；显式生成始终请求新结果。
-• 改进：设置底部操作固定可见，区分「保存」与「校验并保存」。
-• 修复：面板初始化；取消或失败后丢弃等待中的标签修改及操作。
+- 填入消息后可自动打开并聚焦侧栏式 Commit 窗口，需授予「执行 IDE 命令」权限。
+- 重新打开插件面板时恢复自动生成检测，复用未变化的结果，并保留手动修改的提交草稿。
+- 设置使用弹出面板，底部固定显示「取消」「保存」「关闭」，提示未保存的修改，并在保存成功后关闭。
 
-1.0.0
-• 首个正式版本：根据勾选文件与代码片段生成 AI 提交信息，支持流式显示。
-• 支持全局自定义迭代标签、可选 [标签] 前缀，以及正文与标签预览。
-• 支持多套自定义 API 配置、密钥链存储、自定义提示词与中英文提交信息。
-• 支持可选自动生成、自动填入和自动复制，并保护手动草稿。
+### 1.1.0
 
-English release notes
+- 正文与预览改为只读，点击「提交」完整替换 Commit 消息，自动更新继续保留手动草稿。
+- 修复插件面板初始化与显示问题，提高提交草稿同步的稳定性。
+- 成功提交后，即使仍有未提交的勾选变更，也会清理旧预览，并保留新的手动草稿和生成结果。
 
-1.1.1
-• Added: open and focus non-modal Commit after filling a message, using optional IDE command permission.
-• Improved: recheck automatic generation when reopening the panel, reuse unchanged request results and protect manual drafts.
-• Improved: popup settings with fixed Cancel, Save and Close actions, an unsaved-change indicator and close-on-success Save.
+### 1.0.2
 
-1.1.0
-• Improved: read-only body and preview; explicit Submit replaces the entire Commit message while automatic updates preserve manual drafts.
-• Fixed: panel rendering and draft synchronization timing for more reliable initialization and display.
-• Fixed: cleanup after a successful commit, even with checked files remaining; newer drafts and generated results are preserved.
+- 删除标签前在面板内确认，支持取消和按 Escape 键关闭。
+- 修复标签添加及删除后重新添加的问题。
+- 生成结束后刷新面板，插件重启后恢复显示状态，不重复执行之前的操作。
 
-1.0.2
-• Added: in-panel tag deletion confirmation with Cancel and Escape support.
-• Fixed: adding and re-adding tags within the host sandbox.
-• Improved: refresh panel state after generation and recover after plugin restarts through read-only synchronization, without replaying actions.
+### 1.0.1
 
-1.0.1
-• Improved: continuous real SSE output with native task cancellation and generation activity shared across project panels.
-• Improved: clearing a filled Commit message clears its linked preview and cache; explicit generation always requests fresh output.
-• Improved: fixed settings actions and separate Save and Validate and save workflows.
-• Fixed: panel initialization and discarding queued tag changes and actions after cancellation or failure.
+- 持续显示真实流式输出，支持在原生任务进度中取消，并向其他项目面板同步生成状态。
+- 清空已填入的 Commit 消息时，同步清理关联预览与缓存；手动生成始终请求新结果。
+- 设置底部操作固定可见，区分「保存」与「校验并保存」。
+- 修复面板初始化问题，取消或生成失败后不再执行等待中的标签修改及操作。
 
-1.0.0
-• First stable release: AI commit messages from checked files and hunks with streaming output.
-• Global custom iteration tags, optional [tag] prefixes, and separate body and tagged preview.
-• Multiple custom API configurations, keychain storage, custom prompts, and Chinese or English commit messages.
-• Optional automatic generation, filling and copying, with manual draft protection.
+### 1.0.0
+
+- 首个正式版本，根据勾选的文件与代码片段生成 AI 提交信息，支持流式显示。
+- 支持全局自定义迭代标签、可选的 `[标签]` 前缀，以及独立的正文和带标签预览。
+- 支持多套自定义 API 配置、系统密钥链、自定义提示词及中英文提交信息。
+- 支持可选的自动生成、自动填入和自动复制，并保留手动修改的草稿。
+
+## English
+
+### 1.1.2
+
+- Expand the marketplace overview in Chinese and English, covering automatic generation, iteration tags, API configuration and getting started.
+- Add Chinese and English release history to the What's New tab.
+- Add screenshots of settings and common actions, fix README image links on Codeup and link each screenshot to its full-size image.
+
+### 1.1.1
+
+- Open and focus the Commit tool window after filling a message, with optional Execute IDE commands permission.
+- Recheck automatic generation when reopening the plugin panel, reuse unchanged results and preserve manually edited commit drafts.
+- Use popup settings with fixed Cancel, Save and Close actions, an unsaved changes indicator and automatic closing after a successful save.
+
+### 1.1.0
+
+- Make the body and preview read-only; Submit replaces the entire Commit message while automatic updates preserve manual drafts.
+- Fix plugin panel initialization and display issues, and improve commit draft synchronization.
+- Clear the old preview after a successful commit, even when checked changes remain uncommitted, while preserving newer drafts and generated results.
+
+### 1.0.2
+
+- Confirm tag deletion inside the panel, with Cancel and Escape support.
+- Fix adding tags and adding them again after deletion.
+- Refresh the panel after generation and restore its display after a plugin restart without repeating previous actions.
+
+### 1.0.1
+
+- Display continuous streaming output, support cancellation through native task progress and share generation activity across project panels.
+- Clear the linked preview and cache when a filled Commit message is cleared; manual generation always requests a fresh result.
+- Keep settings actions visible and separate Save from Validate and save.
+- Fix panel initialization and discard queued tag changes and actions after cancellation or generation failure.
+
+### 1.0.0
+
+- First stable release, with streaming AI commit messages generated from checked files and hunks.
+- Add global custom iteration tags, optional `[tag]` prefixes, and separate body and tagged previews.
+- Support multiple custom API configurations, the system keychain, custom prompts, and Chinese or English commit messages.
+- Offer optional automatic generation, filling and copying while preserving manually edited drafts.
 """
 authors = ["zhanghl"]
 homepage = "https://github.com/807756040706/GitCommitAuto-Rust"

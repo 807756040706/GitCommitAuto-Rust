@@ -1,59 +1,81 @@
-# Git Commit Auto — 更新记录 / Changelog
+# Git Commit Auto 更新记录 / Changelog
 
-中文更新记录
+## 简体中文
 
-1.1.1
-• 新增：填入消息后可自动打开并聚焦侧栏式 Commit 窗口，需授予可选 IDE 命令权限。
-• 改进：重新打开插件面板时恢复自动生成检测，复用未变化的请求结果，并保护手动草稿。
-• 改进：设置改为弹出面板，固定显示取消、保存、关闭按钮，增加未保存修改提示；保存成功后关闭。
+### 1.1.2
 
-1.1.0
-• 改进：正文与预览改为只读，显式填入时完整替换 Commit 消息；自动更新继续保护手动草稿。
-• 修复：面板渲染与草稿同步时机，提高初始化和显示稳定性。
-• 修复：成功提交后的预览清理；剩余勾选文件不再阻止旧结果清理，同时保留新的手动草稿和生成结果。
+- 补充插件市场中英文概览，集中介绍自动生成、迭代标签、API 配置和使用方法。
+- 新增中英文版本日志，可在「新功能」页查看各版本的主要变化。
+- 补充设置与操作截图，修复 Codeup 中的 README 图片链接，并支持点击查看原图。
 
-1.0.2
-• 新增：面板内删除标签确认，支持取消和 Escape 关闭。
-• 修复：标签添加与重新添加流程，适配宿主沙箱。
-• 改进：生成结束后刷新面板状态；插件重启后通过只读同步恢复面板，不重放操作。
+### 1.1.1
 
-1.0.1
-• 改进：连续读取真实 SSE 输出，支持原生任务取消，并向其他项目面板同步生成状态。
-• 改进：清空已填入的 Commit 消息时，同步清理关联预览与生成缓存；显式生成始终请求新结果。
-• 改进：设置底部操作固定可见，区分「保存」与「校验并保存」。
-• 修复：面板初始化；取消或失败后丢弃等待中的标签修改及操作。
+- 填入消息后可自动打开并聚焦侧栏式 Commit 窗口，需授予「执行 IDE 命令」权限。
+- 重新打开插件面板时恢复自动生成检测，复用未变化的结果，并保留手动修改的提交草稿。
+- 设置使用弹出面板，底部固定显示「取消」「保存」「关闭」，提示未保存的修改，并在保存成功后关闭。
 
-1.0.0
-• 首个正式版本：根据勾选文件与代码片段生成 AI 提交信息，支持流式显示。
-• 支持全局自定义迭代标签、可选 [标签] 前缀，以及正文与标签预览。
-• 支持多套自定义 API 配置、密钥链存储、自定义提示词与中英文提交信息。
-• 支持可选自动生成、自动填入和自动复制，并保护手动草稿。
+### 1.1.0
 
-English release notes
+- 正文与预览改为只读，点击「提交」完整替换 Commit 消息，自动更新继续保留手动草稿。
+- 修复插件面板初始化与显示问题，提高提交草稿同步的稳定性。
+- 成功提交后，即使仍有未提交的勾选变更，也会清理旧预览，并保留新的手动草稿和生成结果。
 
-1.1.1
-• Added: open and focus non-modal Commit after filling a message, using optional IDE command permission.
-• Improved: recheck automatic generation when reopening the panel, reuse unchanged request results and protect manual drafts.
-• Improved: popup settings with fixed Cancel, Save and Close actions, an unsaved-change indicator and close-on-success Save.
+### 1.0.2
 
-1.1.0
-• Improved: read-only body and preview; explicit Submit replaces the entire Commit message while automatic updates preserve manual drafts.
-• Fixed: panel rendering and draft synchronization timing for more reliable initialization and display.
-• Fixed: cleanup after a successful commit, even with checked files remaining; newer drafts and generated results are preserved.
+- 删除标签前在面板内确认，支持取消和按 Escape 键关闭。
+- 修复标签添加及删除后重新添加的问题。
+- 生成结束后刷新面板，插件重启后恢复显示状态，不重复执行之前的操作。
 
-1.0.2
-• Added: in-panel tag deletion confirmation with Cancel and Escape support.
-• Fixed: adding and re-adding tags within the host sandbox.
-• Improved: refresh panel state after generation and recover after plugin restarts through read-only synchronization, without replaying actions.
+### 1.0.1
 
-1.0.1
-• Improved: continuous real SSE output with native task cancellation and generation activity shared across project panels.
-• Improved: clearing a filled Commit message clears its linked preview and cache; explicit generation always requests fresh output.
-• Improved: fixed settings actions and separate Save and Validate and save workflows.
-• Fixed: panel initialization and discarding queued tag changes and actions after cancellation or failure.
+- 持续显示真实流式输出，支持在原生任务进度中取消，并向其他项目面板同步生成状态。
+- 清空已填入的 Commit 消息时，同步清理关联预览与缓存；手动生成始终请求新结果。
+- 设置底部操作固定可见，区分「保存」与「校验并保存」。
+- 修复面板初始化问题，取消或生成失败后不再执行等待中的标签修改及操作。
 
-1.0.0
-• First stable release: AI commit messages from checked files and hunks with streaming output.
-• Global custom iteration tags, optional [tag] prefixes, and separate body and tagged preview.
-• Multiple custom API configurations, keychain storage, custom prompts, and Chinese or English commit messages.
-• Optional automatic generation, filling and copying, with manual draft protection.
+### 1.0.0
+
+- 首个正式版本，根据勾选的文件与代码片段生成 AI 提交信息，支持流式显示。
+- 支持全局自定义迭代标签、可选的 `[标签]` 前缀，以及独立的正文和带标签预览。
+- 支持多套自定义 API 配置、系统密钥链、自定义提示词及中英文提交信息。
+- 支持可选的自动生成、自动填入和自动复制，并保留手动修改的草稿。
+
+## English
+
+### 1.1.2
+
+- Expand the marketplace overview in Chinese and English, covering automatic generation, iteration tags, API configuration and getting started.
+- Add Chinese and English release history to the What's New tab.
+- Add screenshots of settings and common actions, fix README image links on Codeup and link each screenshot to its full-size image.
+
+### 1.1.1
+
+- Open and focus the Commit tool window after filling a message, with optional Execute IDE commands permission.
+- Recheck automatic generation when reopening the plugin panel, reuse unchanged results and preserve manually edited commit drafts.
+- Use popup settings with fixed Cancel, Save and Close actions, an unsaved changes indicator and automatic closing after a successful save.
+
+### 1.1.0
+
+- Make the body and preview read-only; Submit replaces the entire Commit message while automatic updates preserve manual drafts.
+- Fix plugin panel initialization and display issues, and improve commit draft synchronization.
+- Clear the old preview after a successful commit, even when checked changes remain uncommitted, while preserving newer drafts and generated results.
+
+### 1.0.2
+
+- Confirm tag deletion inside the panel, with Cancel and Escape support.
+- Fix adding tags and adding them again after deletion.
+- Refresh the panel after generation and restore its display after a plugin restart without repeating previous actions.
+
+### 1.0.1
+
+- Display continuous streaming output, support cancellation through native task progress and share generation activity across project panels.
+- Clear the linked preview and cache when a filled Commit message is cleared; manual generation always requests a fresh result.
+- Keep settings actions visible and separate Save from Validate and save.
+- Fix panel initialization and discard queued tag changes and actions after cancellation or generation failure.
+
+### 1.0.0
+
+- First stable release, with streaming AI commit messages generated from checked files and hunks.
+- Add global custom iteration tags, optional `[tag]` prefixes, and separate body and tagged previews.
+- Support multiple custom API configurations, the system keychain, custom prompts, and Chinese or English commit messages.
+- Offer optional automatic generation, filling and copying while preserving manually edited drafts.

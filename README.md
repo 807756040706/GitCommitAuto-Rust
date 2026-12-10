@@ -2,18 +2,18 @@
 
 [简体中文](#zh-cn) · [繁體中文](#zh-tw) · [English](#en) · [한국어](#ko) · [Français](#fr) · [Polski](#pl) · [Português](#pt-br) · [Español](#es) · [Türkçe](#tr) · [Русский](#ru)
 
-[Download](https://github.com/807756040706/GitCommitAuto-Rust/releases) · [Development, permissions & compatibility](https://github.com/807756040706/GitCommitAuto-Rust/blob/main/docs/开发说明.md) · [IDEA edition](https://plugins.jetbrains.com/plugin/31997-git-commit-auto)
+[更新记录 / Changelog](CHANGELOG.md) · [Download](https://github.com/807756040706/GitCommitAuto-Rust/releases) · [Development, permissions & compatibility](https://github.com/807756040706/GitCommitAuto-Rust/blob/main/docs/开发说明.md) · [IDEA edition](https://plugins.jetbrains.com/plugin/31997-git-commit-auto)
 
 <a id="zh-cn"></a>
 
 ## 简体中文
 
-Git Commit Auto 是为 OpenIDEA 开发的 AI 提交信息生成与迭代标签管理插件。根据 Commit 面板中勾选的变更生成提交信息，在同一面板中查看只读正文、预览标签前缀，并填入 Commit 窗口。
+Git Commit Auto 是为 OpenIDEA 开发的 AI 提交信息自动生成与自定义迭代标签管理插件，适配日常开发、问题修复、项目阶段和不同需求迭代。根据 Commit 面板中勾选的变更生成提交信息，在同一面板中查看只读正文、预览标签前缀，并填入 Commit 窗口。
 
 - **按勾选变更生成**：只分析选中的文件和代码片段，默认提示词引导模型生成 Conventional Commits 格式的信息。
 - **实时流式输出**：随 API 返回内容持续显示结果，支持取消生成。
 - **自定义 API 配置**：填写兼容 OpenAI Chat Completions 的 API 地址、密钥和模型名称，可保存多套配置。“保存”仅保存配置，不校验连接；“校验并保存”在连接校验成功后保存。反复点击新增不会创建多条空配置。
-- **全局迭代标签**：标签列表与选中项在所有项目间共享。可选择是否拼接 `[标签]` 前缀；切换标签时更新预览及仍由插件管理的 Commit 草稿，保留手动修改。
+- **全局迭代标签**：按不同场景或需求迭代创建标签，如「日常维护」「紧急修复」「订单重构 2.0」。标签列表与选中项在所有项目间共享。可选择是否拼接 `[标签]` 前缀；切换标签时更新预览及仍由插件管理的 Commit 草稿，保留手动修改。
 - **三段式操作面板**：标签、正文、拼接标签预览分别展示。正文和预览都支持复制与填入 Commit 窗口。
 - **可选自动操作**：支持打开插件面板时自动生成、打开 Commit 窗口时在消息为空的情况下生成并填入，以及生成后自动复制。
 - **语言与提示词**：界面跟随 OpenIDEA 语言，未翻译文本显示英文。提交信息可独立选择中文或英文，也可使用自定义系统提示词。
@@ -24,6 +24,26 @@ Git Commit Auto 是为 OpenIDEA 开发的 AI 提交信息生成与迭代标签�
 **「提交」按钮用所选正文或预览完整覆盖 Commit 消息，不执行 Git 提交。** Commit 中的手动修改不会回传到插件面板。 授予“执行 IDE 命令”权限后，会自动打开侧栏式 Commit 并聚焦消息；独立弹窗模式或权限不可用时仍需手动打开。实际提交与推送由你在 OpenIDEA 中完成。
 
 当前版本适配官方 OpenIDEA 0.1.58（插件 API 1.21），无需修改主程序。设置与标签全局共享，生成结果按项目保存。
+
+### 界面预览
+
+**自动生成与 API 设置**
+
+在设置中启用「面板自动生成」或「提交窗口自动填充」，按工作习惯自动生成提交信息；也可开启自动复制、切换标签拼接方式，并配置 API 与自定义提示词。通过快捷键或菜单打开 Commit 时，自动填充只处理空白消息，保留已有手动草稿。
+
+![自动生成、API 配置与自定义提示词设置](docs/screenshots/settings.png)
+
+**自定义场景与需求迭代标签**
+
+为日常维护、紧急修复、不同项目或需求迭代创建自定义标签。标签在项目间共享，选中后可将 `[标签]` 前缀与生成正文组合，分别预览、复制或填入 Commit。右上角「设置」打开配置面板。
+
+![自定义标签与正文、带标签预览面板](docs/screenshots/iteration-tags.png)
+
+**Commit 工具栏生成入口**
+
+在 Commit 面板勾选要提交的变更后，点击箭头标出的 Git Commit Auto 图标，手动生成提交信息。截图展示按钮位置；没有勾选变更时不会生成。
+
+![Commit 消息工具栏中的 Git Commit Auto 生成按钮](docs/screenshots/commit-toolbar.png)
 
 <a id="zh-tw"></a>
 
@@ -50,12 +70,12 @@ Git Commit Auto 是為 OpenIDEA 開發的 AI 提交訊息產生與迭代標籤�
 
 ## English
 
-Git Commit Auto brings AI commit messages and iteration tags to OpenIDEA. Generate a message from the changes checked in Commit, read the generated body, preview a tag prefix, and fill the Commit editor from one panel.
+Git Commit Auto brings automatic AI commit messages and custom iteration tags to OpenIDEA for everyday development, bug fixes, project phases and different requirement iterations. Generate a message from the changes checked in Commit, read the generated body, preview a tag prefix, and fill the Commit editor from one panel.
 
 - **Selected changes only:** Analyze checked files and hunks. The default prompt asks for Conventional Commits messages.
 - **Live streaming:** Display content as the API returns it, with cancellation available during generation.
 - **Custom API configurations:** Supply an OpenAI-compatible Chat Completions URL, API key and model name. Keep multiple configurations. Save stores settings without a connection test; Validate and save stores them only after the test succeeds. Repeatedly clicking Add does not create empty entries.
-- **Global iteration tags:** Share the tag list and selection across projects. Optionally prepend `[tag]`; switching tags updates the preview and Commit drafts still managed by the plugin while preserving manual edits.
+- **Global iteration tags:** Create tags for different workflows and iterations, such as “Maintenance”, “Hotfix” and “Order refactor 2.0”. Share the tag list and selection across projects. Optionally prepend `[tag]`; switching tags updates the preview and Commit drafts still managed by the plugin while preserving manual edits.
 - **Three-part panel:** Work with tags, the message body and the tagged preview separately. Copy either message or fill it into Commit.
 - **Optional automation:** Generate when the plugin panel opens, generate and fill an empty message when Commit opens, or copy the result automatically.
 - **Language and prompts:** The UI follows OpenIDEA's language, with English for missing translations. Choose Chinese or English for generated messages independently, or supply a custom system prompt.
@@ -66,6 +86,26 @@ Getting started: install the plugin, open Settings from its panel, add an API co
 **Submit replaces the entire Commit message with the chosen body or preview; it does not run Git commit.** Native edits are never copied back into the read-only plugin panel. With Execute IDE commands permission, Submit opens the Commit tool window and focuses its message. Modal Commit or unavailable permission requires manual opening. You perform the actual commit and push in OpenIDEA.
 
 This version targets official OpenIDEA 0.1.58, plugin API 1.21, without modifying the application. Settings and tags are global; generated results stay with their project.
+
+### Screenshots
+
+**Automatic generation and API settings**
+
+Enable Generate when the panel opens or automatic Commit filling to match your workflow. Configure automatic copying, tag prefixes, API profiles and a custom prompt in the same settings panel. When Commit opens through a shortcut or menu, automatic filling only handles an empty message and preserves existing manual drafts.
+
+![Automatic generation, API configuration and custom prompt settings (Chinese interface)](docs/screenshots/settings.png)
+
+**Custom tags for workflows and requirement iterations**
+
+Create tags for maintenance, hotfixes, different projects or feature iterations. Tags are shared across projects. Optionally combine the selected `[tag]` prefix with the generated body, then preview, copy or fill either version into Commit. Open configuration using Settings in the top-right corner.
+
+![Custom iteration tags, message body and tagged preview (Chinese interface)](docs/screenshots/iteration-tags.png)
+
+**Generate from the Commit toolbar**
+
+Check the changes you want to commit, then click the Git Commit Auto icon marked by the arrow to generate a message manually. This screenshot shows the button location; generation requires checked changes.
+
+![Git Commit Auto generation button in the Commit message toolbar (Chinese interface)](docs/screenshots/commit-toolbar.png)
 
 <a id="ko"></a>
 

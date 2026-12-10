@@ -16,6 +16,9 @@ assert manifest["engines"]["openidea"] == "^1.21"
 assert len({c["id"] for c in manifest["contributes"]["commands"]}) == len(manifest["contributes"]["commands"])
 assert all(m["command"] in {c["id"] for c in manifest["contributes"]["commands"]} for m in manifest["contributes"]["menus"])
 
+# Marketplace notes and the packaged history must stay identical.
+assert manifest["change-notes"].strip() == (ROOT / "CHANGELOG.md").read_text().split("\n\n", 1)[1].strip(), "release notes mismatch"
+
 # Verify that the SDK source and WIT still match the pinned upstream release.
 sdk = ROOT / "vendor/openidea-plugin"
 for item in json.loads((sdk / "UPSTREAM.json").read_text())["files"]:
@@ -28,6 +31,7 @@ files = {
     "ui/settings.html": ROOT / "ui/settings.html",
     "dist/plugin.wasm": ROOT / "dist/plugin.wasm",
     "README.md": ROOT / "README.md",
+    "CHANGELOG.md": ROOT / "CHANGELOG.md",
     "docs/适配方案.md": ROOT / "docs/适配方案.md",
     "docs/适配验证.md": ROOT / "docs/适配验证.md",
     "LICENSE": ROOT / "LICENSE",
@@ -36,6 +40,7 @@ files = {
     "OPENIDEA-SDK-LICENSE": sdk / "LICENSE",
 }
 files.update({str(path.relative_to(ROOT)): path for path in (ROOT / "locales").glob("*.json")})
+files.update({str(path.relative_to(ROOT)): path for path in (ROOT / "docs/screenshots").glob("*.png")})
 # Every manifest icon must be present and fit the host's package-icon bound.
 icons = [manifest["icon"], *(v["icon"] for v in manifest["contributes"]["views"]),
          *(c["icon"] for c in manifest["contributes"]["commands"] if c.get("icon", "").endswith(".svg"))]

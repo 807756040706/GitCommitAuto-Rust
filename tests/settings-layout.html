@@ -9,7 +9,7 @@ function bridge() {
   window.openidea={onMessage:fn=>receive=fn,dialog:{close:()=>testHost.closed=true},postMessage:raw=>{
     const r=JSON.parse(raw);testHost.calls.push(r);
     setTimeout(()=>receive({client:r.client,id:r.id,locale:'en',translations:window.testTranslations,
-      state:testHost.state,keys:{},base:'test',error:r.action==='save'?'Connection test failed':null}),0);
+      state:testHost.state,keys:{},base:'test',error:r.action==='save'?'Connection test failed':testHost.failSave&&['saveOptions','saveProfile'].includes(r.action)?'Save failed':null}),0);
   }};
 }
 (async()=>{
@@ -28,8 +28,8 @@ function bridge() {
     const d=frame.contentDocument,w=frame.contentWindow;
     await wait(()=>!d.getElementById('save').disabled);
     function visibleButtons(){
-      check(!d.getElementById('close'),'duplicate in-frame Close button');
-      for(const id of ['cancel','save']){
+      check(d.querySelectorAll('#close').length===1,'popup must have exactly one custom Close button');
+      for(const id of ['cancel','save','close']){
         const el=d.getElementById(id),r=el.getBoundingClientRect();
         check(r.width>0&&r.top>=0&&r.bottom<=w.innerHeight&&r.left>=0&&r.right<=w.innerWidth,id+' outside viewport at '+width+'×'+height);
         check(d.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el,id+' covered');
@@ -39,7 +39,13 @@ function bridge() {
     const main=d.querySelector('main'),editor=d.getElementById('customPrompt');
     check(main.scrollHeight>main.clientHeight,'fixture does not exercise overflow');
     const before=d.getElementById('save').getBoundingClientRect().top;
-    editor.value='Unsaved prompt';editor.style.height='1200px';
+    const hint=d.getElementById('unsaved');
+    check(hint.hidden,'clean settings show unsaved warning');
+    editor.value='Unsaved prompt';editor.dispatchEvent(new w.Event('input',{bubbles:true}));
+    check(!hint.hidden&&hint.textContent==='Unsaved changes','edited prompt has no localized unsaved warning');
+    editor.value='';editor.dispatchEvent(new w.Event('input',{bubbles:true}));
+    check(hint.hidden,'reverted options still show unsaved warning');
+    editor.value='Unsaved prompt';editor.dispatchEvent(new w.Event('input',{bubbles:true}));editor.style.height='1200px';
     main.scrollTop=main.scrollHeight;await new Promise(r=>w.requestAnimationFrame(r));
     visibleButtons();check(d.getElementById('save').getBoundingClientRect().top===before,'footer moves with form');
     editor.focus();visibleButtons();check(editor.value==='Unsaved prompt','scroll lost draft');
@@ -49,8 +55,17 @@ function bridge() {
     check(d.documentElement.scrollHeight<=w.innerHeight,'outer page scrolls');
     d.getElementById('save').click();await wait(()=>w.testHost.calls.some(r=>r.action==='saveOptions'));
     await wait(()=>!d.getElementById('save').disabled);
+    check(hint.hidden,'successful save did not clear unsaved warning');
+    check(w.testHost.closed,'successful Save did not close popup');w.testHost.closed=false;
+    w.testHost.failSave=true;editor.value='Keep failed save';editor.dispatchEvent(new w.Event('input',{bubbles:true}));
+    d.getElementById('save').click();await wait(()=>status.textContent==='Save failed'&&!d.getElementById('save').disabled);
+    check(!w.testHost.closed&&editor.value==='Keep failed save'&&!hint.hidden,'failed Save closed popup or lost draft');
+    w.testHost.failSave=false;
     d.getElementById('cancel').click();await wait(()=>w.testHost.closed);
     check(w.testHost.calls.some(r=>r.action==='cancel'),'Cancel did not cancel outstanding work');
+    w.testHost.closed=false;const cancellations=w.testHost.calls.filter(r=>r.action==='cancel').length;
+    d.getElementById('close').click();await wait(()=>w.testHost.closed);
+    check(w.testHost.calls.filter(r=>r.action==='cancel').length===cancellations+1,'Close did not cancel outstanding work');
     passed.push(width+'×'+height+': fixed actions, scrolling, resized editor, long error, reconnect, save and cancel');
   }
   const d=frame.contentDocument,h=frame.contentWindow.testHost;
@@ -60,7 +75,11 @@ function bridge() {
   d.getElementById('save').click();await wait(()=>h.calls.some(r=>r.action==='saveProfile')&&!d.getElementById('save').disabled);
   check(h.calls.find(r=>r.action==='saveProfile').profile.model==='updated-model','Save did not send edited API configuration');
   check(!h.calls.some(r=>r.action==='save'),'Save incorrectly triggered connection validation');
-  d.getElementById('validate').click();await wait(()=>d.getElementById('status').textContent==='Connection test failed'&&!d.getElementById('save').disabled);
+  d.getElementById('model').value='invalid-model';d.getElementById('model').dispatchEvent(new frame.contentWindow.Event('input',{bubbles:true}));
+  check(d.getElementById('status').textContent==='','editing kept stale saved message');
+  h.closed=false;d.getElementById('validate').click();await wait(()=>d.getElementById('status').textContent==='Connection test failed'&&!d.getElementById('save').disabled);
+  check(!h.closed,'failed validation closed popup');
+  check(!d.getElementById('unsaved').hidden&&d.getElementById('model').value==='invalid-model','failed validation lost dirty draft');
   check(h.calls.filter(r=>r.action==='save').length===1,'Validate and save did not invoke validation');
   check(h.calls.filter(r=>r.action==='saveProfile').length===1,'failed validation fell back to saving');
   passed.push('Save persists API edits without validation; Validate and save uses the separate validation action');

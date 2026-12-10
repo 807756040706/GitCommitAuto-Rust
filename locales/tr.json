@@ -40,5 +40,13 @@
   "输入标签名称...": "Etiket adı girin...",
   "正在加载…": "Yükleniyor…",
   "正文尚未保存": "Mesaj değişiklikleri kaydedilmedi",
-  "已复制": "Kopyalandı"
+  "已复制": "Kopyalandı",
+  "确认": "Onay",
+  "确定删除标签「{tag}」？": "“{tag}” etiketi silinsin mi?",
+  "否(N)": "Hayır (N)",
+  "是(Y)": "Evet (Y)",
+  "有未保存的修改": "Kaydedilmemiş değişiklikler",
+  "已打开 Commit 窗口并填入提交信息": "Commit açıldı ve mesaj dolduruldu",
+  "已填入提交信息；请授予执行 IDE 命令权限以自动打开 Commit 窗口": "Mesaj dolduruldu; Commit’i otomatik açmak için IDE komutlarını yürütme izni verin",
+  "已填入提交信息；当前无法自动打开 Commit 窗口，请手动打开": "Mesaj dolduruldu; Commit otomatik açılamıyor. Elle açın"
 }

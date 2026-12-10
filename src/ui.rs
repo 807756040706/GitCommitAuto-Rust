@@ -15,6 +15,7 @@ pub struct Request {
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Event {
     Ready,
+    Shown,
     Sync,
     Action { action: String },
     Field { field: String, value: String },

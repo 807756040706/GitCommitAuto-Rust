@@ -40,5 +40,13 @@
   "输入标签名称...": "Nombre de la etiqueta...",
   "正在加载…": "Cargando…",
   "正文尚未保存": "Cambios del mensaje sin guardar",
-  "已复制": "Copiado"
+  "已复制": "Copiado",
+  "确认": "Confirmar",
+  "确定删除标签「{tag}」？": "¿Eliminar la etiqueta «{tag}»?",
+  "否(N)": "No (N)",
+  "是(Y)": "Sí (Y)",
+  "有未保存的修改": "Cambios sin guardar",
+  "已打开 Commit 窗口并填入提交信息": "Commit abierto y mensaje insertado",
+  "已填入提交信息；请授予执行 IDE 命令权限以自动打开 Commit 窗口": "Mensaje insertado; permite ejecutar comandos del IDE para abrir Commit automáticamente",
+  "已填入提交信息；当前无法自动打开 Commit 窗口，请手动打开": "Mensaje insertado; no se puede abrir Commit automáticamente. Ábrelo manualmente"
 }

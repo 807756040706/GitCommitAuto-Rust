@@ -345,6 +345,17 @@ fn apply_saved_with_tag(
     Ok(())
 }
 
+/// The Commit stripe action exists only while the non-modal Commit UI is registered.
+/// Do not fall back to `vcs.commit` when that gate fails: the modal action resets
+/// inclusion. Once the stripe succeeds, Commit… ensures it is shown even when the
+/// user's shortcut preference toggled the stripe closed, and focuses the message.
+/// Fixed IDs and no path argument keep this separate from commit/check/push actions.
+fn reveal_submitted_commit() -> Result<(), Error> {
+    host::execute_command("toolwindow.commit", None)?;
+    host::execute_command("vcs.commit", None)?;
+    Ok(())
+}
+
 impl GitCommitAuto {
     fn status(&mut self, key: &str, text: impl Into<String>) {
         self.statuses.insert(key.into(), text.into());
@@ -381,13 +392,19 @@ impl GitCommitAuto {
         self.observed_selection
             .insert(key.clone(), (state.selected.clone(), merge_tag_enabled()));
         let draft = current_draft()?;
+        // Automatic entrypoints may only claim an empty native draft. Decide
+        // using the same revision snapshot that guards all subsequent writes.
+        let fill = fill && (force || draft.message.trim().is_empty());
         current_backend(&mut state);
         let config = configuration(&state.backend, ctx)?;
         let (system, user) = prompts(&draft, &config)?;
         let request = request_hash(&draft, &config, &state.backend);
         if !force && request == state.request_hash && !state.body.is_empty() {
-            // Reuse a result only when it still owns the current message.
+            // An automatic fill can claim a now-empty draft even if this result
+            // was originally preview-only beside manual text. The second read
+            // and CAS still reject edits or selection changes during the fill.
             if fill {
+                state.baseline_message = draft.message.clone();
                 apply_saved(&mut state)?;
             }
             save(&key, &state)?;
@@ -849,7 +866,14 @@ impl GitCommitAuto {
                 self.observed_selection
                     .insert(key.clone(), (state.selected.clone(), merge_tag_enabled()));
                 save(&key, &state)?;
-                self.status(&key, "已填入提交信息");
+                let status = match reveal_submitted_commit() {
+                    Ok(()) => "已打开 Commit 窗口并填入提交信息",
+                    Err(Error::Denied(_)) => {
+                        "已填入提交信息；请授予执行 IDE 命令权限以自动打开 Commit 窗口"
+                    }
+                    Err(_) => "已填入提交信息；当前无法自动打开 Commit 窗口，请手动打开",
+                };
+                self.status(&key, status);
                 Ok(())
             }
             _ => Err(Error::NotFound(id.into())),
@@ -1149,7 +1173,7 @@ impl GitCommitAuto {
         // actions still work; generation and Submit enforce their own draft checks.
         let _ = self.sync_cleared_draft(&key);
         self.sync_global_selection(&key)?;
-        if !matches!(event, ui::Event::Ready | ui::Event::Sync)
+        if !matches!(event, ui::Event::Ready | ui::Event::Shown | ui::Event::Sync)
             && !matches!(&event, ui::Event::Action { action } if action == "cancel")
             && self.running.contains_key(&key)
         {
@@ -1157,17 +1181,20 @@ impl GitCommitAuto {
         }
         match event {
             ui::Event::Sync => Ok(()),
-            ui::Event::Ready => {
+            ui::Event::Ready | ui::Event::Shown => {
+                let reopened = matches!(event, ui::Event::Shown);
                 if settings::boolean("panelAutoGenerate").unwrap_or(false)
                     && !self.running.contains_key(&key)
-                    && self
+                    // A real reopen may follow new edits or enabling the setting.
+                    // The request fingerprint still deduplicates unchanged inputs.
+                    && (reopened || self
                         .panel_attempts
                         .get(&key)
-                        .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+                        .is_none_or(|t| t.elapsed() >= Duration::from_secs(60)))
                     && current_draft().is_ok_and(|d| !d.changes.is_empty())
                 {
                     self.panel_attempts.insert(key, Instant::now());
-                    self.generate_mode(ctx, false, false)?;
+                    self.generate_mode(ctx, false, true)?;
                 }
                 Ok(())
             }

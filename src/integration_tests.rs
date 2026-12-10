@@ -345,6 +345,7 @@ fn setup() -> MockHost {
         "net:api.openai.com",
     ]);
     h.set_locale("zh-CN");
+    h.on_command("toolwindow.commit", |_| Ok(None));
     h.on_command("vcs.commit", |_| Ok(None));
     h.set_project_root(Some("/project"));
     set_global("apiProfilesVersion", "0");
@@ -695,6 +696,76 @@ fn malformed_named_profiles_do_not_reset_or_fall_back_to_local_login() {
 }
 
 #[test]
+fn panel_auto_generation_fills_empty_native_draft_and_reuses_preview_safely() {
+    for merge in [true, false] {
+        let h = setup();
+        set_global("panelAutoGenerate", "true");
+        set_global(
+            "commitListenerMergeTag",
+            if merge { "true" } else { "false" },
+        );
+        let mut p = GitCommitAuto::default();
+        let (_, key) = project_key(&h.invocation()).unwrap();
+        p.frame_event(ui::Event::Ready, &h.invocation()).unwrap();
+        p.step(&key).unwrap();
+        let expected = if merge {
+            "[本次迭代] feat: update"
+        } else {
+            "feat: update"
+        };
+        assert_eq!(h.commit_draft().unwrap().message, expected);
+        assert!(!load(&key).unwrap().preview_only);
+    }
+    // A preview made while native text was manual can later fill an empty draft.
+    let h = setup();
+    set_global("panelAutoGenerate", "true");
+    h.edit_commit_message("manual draft");
+    let mut p = GitCommitAuto::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.frame_event(ui::Event::Ready, &h.invocation()).unwrap();
+    p.step(&key).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "manual draft");
+    h.edit_commit_message("");
+    p.frame_event(ui::Event::Shown, &h.invocation()).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "[本次迭代] feat: update");
+    assert_eq!(h.requests().len(), 1);
+}
+
+#[test]
+fn panel_auto_generation_streams_into_empty_native_draft() {
+    let h = setup();
+    set_global("panelAutoGenerate", "true");
+    delayed_sse(&h, false);
+    let mut p = GitCommitAuto::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.frame_event(ui::Event::Ready, &h.invocation()).unwrap();
+    p.step(&key).unwrap();
+    assert!(p.running.contains_key(&key));
+    assert_eq!(h.commit_draft().unwrap().message, "[本次迭代] feat: first");
+    while p.running.contains_key(&key) {
+        p.step(&key).unwrap();
+    }
+    assert_eq!(
+        h.commit_draft().unwrap().message,
+        "[本次迭代] feat: first second"
+    );
+}
+
+#[test]
+fn panel_auto_generation_does_not_overwrite_edits_made_during_generation() {
+    let h = setup();
+    set_global("panelAutoGenerate", "true");
+    let mut p = GitCommitAuto::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.frame_event(ui::Event::Ready, &h.invocation()).unwrap();
+    h.edit_commit_message("typed while generating");
+    p.step(&key).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "typed while generating");
+    assert_eq!(load(&key).unwrap().body, "feat: update");
+    assert!(load(&key).unwrap().preview_only);
+}
+
+#[test]
 fn panel_auto_generate_preserves_commit_message_and_only_updates_preview() {
     let h = setup();
     set_global("panelAutoGenerate", "true");
@@ -707,6 +778,36 @@ fn panel_auto_generate_preserves_commit_message_and_only_updates_preview() {
     assert_eq!(h.commit_draft().unwrap().message, "正在编写的提交消息");
     assert_eq!(load(&key).unwrap().body, "feat: update");
     p.frame_event(ui::Event::Ready, &h.invocation()).unwrap();
+    assert!(!p.running.contains_key(&key));
+}
+
+#[test]
+fn reopening_panel_regenerates_changed_diff_without_overwriting_manual_draft() {
+    let h = setup();
+    set_global("panelAutoGenerate", "true");
+    h.edit_commit_message("manual draft");
+    let mut p = GitCommitAuto::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.frame_event(ui::Event::Ready, &h.invocation()).unwrap();
+    p.step(&key).unwrap();
+    let mut draft = h.commit_draft().unwrap();
+    draft.changes[0].diff = Some("+chosen change after hiding the panel".into());
+    h.set_commit_draft(Some(draft));
+    let reply = frame(&mut p, &h, serde_json::json!({"type":"shown"}));
+    assert!(reply["error"].is_null(), "{reply}");
+    assert!(p.running.contains_key(&key));
+    p.step(&key).unwrap();
+    assert_eq!(h.requests().len(), 2);
+    assert_eq!(h.commit_draft().unwrap().message, "manual draft");
+    // Reopening with unchanged inputs uses the result, not another API request.
+    frame(&mut p, &h, serde_json::json!({"type":"shown"}));
+    assert!(!p.running.contains_key(&key));
+    assert_eq!(h.requests().len(), 2);
+    set_global("panelAutoGenerate", "false");
+    let mut draft = h.commit_draft().unwrap();
+    draft.changes[0].diff = Some("+disabled automatic generation".into());
+    h.set_commit_draft(Some(draft));
+    frame(&mut p, &h, serde_json::json!({"type":"shown"}));
     assert!(!p.running.contains_key(&key));
 }
 
@@ -775,7 +876,7 @@ fn named_settings_migrate_legacy_panel_mode_visibly_and_use_edited_profile() {
 }
 
 #[test]
-fn commit_auto_fill_waits_for_panel_preview_and_has_an_independent_cooldown() {
+fn commit_auto_fill_waits_for_panel_generation_without_duplicate_request() {
     let h = setup();
     set_global("panelAutoGenerate", "true");
     set_global("autoGenerate", "true");
@@ -794,7 +895,7 @@ fn commit_auto_fill_waits_for_panel_preview_and_has_an_independent_cooldown() {
     p.handle_events(&[timer], &ctx);
     assert!(p.auto_pending.contains(&key));
     p.step(&key).unwrap();
-    assert!(h.commit_draft().unwrap().message.is_empty());
+    assert_eq!(h.commit_draft().unwrap().message, "[本次迭代] feat: update");
     h.on_fetch(|_| panic!("cached preview must not make another request"));
     let timer = h.fire_timer(&format!("auto-{key}")).unwrap();
     p.handle_events(&[timer], &ctx);
@@ -1088,7 +1189,7 @@ fn cancelling_stream_restores_original_but_never_overwrites_a_user_edit() {
         h.edit_commit_message("original draft");
         delayed_sse(&h, false);
         let mut p = GitCommitAuto::default();
-        p.generate(&h.invocation(), false).unwrap();
+        p.generate(&h.invocation(), true).unwrap();
         let (_, key) = project_key(&h.invocation()).unwrap();
         p.step(&key).unwrap();
         assert!(h.commit_draft().unwrap().message.contains("feat: first"));
@@ -1115,7 +1216,7 @@ fn streaming_error_restores_original_and_user_edits_block_later_deltas() {
         h.edit_commit_message("original draft");
         delayed_sse(&h, fail);
         let mut p = GitCommitAuto::default();
-        p.generate(&h.invocation(), false).unwrap();
+        p.generate(&h.invocation(), true).unwrap();
         let (_, key) = project_key(&h.invocation()).unwrap();
         p.step(&key).unwrap();
         if !fail {
@@ -1342,7 +1443,7 @@ fn malformed_global_or_legacy_tags_are_never_replaced_by_empty_defaults() {
 }
 
 #[test]
-fn submit_fills_without_running_host_actions_or_changing_inclusion() {
+fn submit_opens_commit_without_committing_or_changing_inclusion() {
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -1350,18 +1451,38 @@ fn submit_fills_without_running_host_actions_or_changing_inclusion() {
     let h = setup();
     let opens = Arc::new(AtomicUsize::new(0));
     let counter = opens.clone();
-    h.on_command("vcs.commit", move |_| {
+    let order = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let stripe_order = order.clone();
+    h.on_command("toolwindow.commit", move |arg| {
+        assert!(arg.is_none(), "a path argument could change inclusion");
+        stripe_order.borrow_mut().push("stripe");
+        Ok(None)
+    });
+    let focus_order = order.clone();
+    h.on_command("vcs.commit", move |arg| {
+        assert!(arg.is_none());
+        assert!(!host::pending_commit().unwrap().unwrap().message.is_empty());
+        focus_order.borrow_mut().push("focus");
         counter.fetch_add(1, Ordering::SeqCst);
         Ok(None)
     });
+    for forbidden in ["vcs.commitAndPush", "vcs.runCommitChecks"] {
+        h.on_command(forbidden, |_| {
+            panic!("Submit must never commit, push or run checks")
+        });
+    }
     let mut p = GitCommitAuto::default();
     let (_, key) = project_key(&h.invocation()).unwrap();
     p.generate(&h.invocation(), false).unwrap();
     p.step(&key).unwrap();
     let before = h.commit_draft().unwrap();
+    assert!(
+        order.borrow().is_empty(),
+        "automatic filling must not open Commit"
+    );
     h.on_fetch(|_| panic!("submit must not regenerate"));
     p.action("apply-body", &h.invocation()).unwrap();
-    assert_eq!(opens.load(Ordering::SeqCst), 0);
+    assert_eq!(opens.load(Ordering::SeqCst), 1);
     assert_eq!(h.commit_draft().unwrap().message, "feat: update");
     assert_eq!(
         changes_hash(&h.commit_draft().unwrap()),
@@ -1370,10 +1491,68 @@ fn submit_fills_without_running_host_actions_or_changing_inclusion() {
     h.edit_commit_message("manual draft");
     p.action("apply", &h.invocation()).unwrap();
     assert_eq!(h.commit_draft().unwrap().message, "[本次迭代] feat: update");
+    assert_eq!(*order.borrow(), ["stripe", "focus", "stripe", "focus"]);
+    assert_eq!(opens.load(Ordering::SeqCst), 2);
     assert_eq!(
         changes_hash(&h.commit_draft().unwrap()),
         changes_hash(&before)
     );
+}
+
+#[test]
+fn submit_keeps_filled_message_when_commit_opener_is_denied_or_unavailable() {
+    for denied in [true, false] {
+        let h = setup();
+        h.on_command("toolwindow.commit", move |_| {
+            if denied {
+                Err(Error::Denied("ide.commands".into()))
+            } else {
+                Err(Error::NotFound("toolwindow.commit".into()))
+            }
+        });
+        h.on_command("vcs.commit", |_| {
+            panic!("no modal fallback after a failed stripe gate")
+        });
+        let mut p = GitCommitAuto::default();
+        let (_, key) = project_key(&h.invocation()).unwrap();
+        p.generate(&h.invocation(), false).unwrap();
+        p.step(&key).unwrap();
+        h.edit_commit_message("manual draft");
+        let before = h.commit_draft().unwrap();
+        p.action("apply-body", &h.invocation()).unwrap();
+        assert_eq!(h.commit_draft().unwrap().message, "feat: update");
+        assert_eq!(
+            changes_hash(&h.commit_draft().unwrap()),
+            changes_hash(&before)
+        );
+        assert!(p.statuses[&key].contains(if denied { "权限" } else { "手动打开" }));
+    }
+}
+
+#[test]
+fn submit_keeps_message_when_focus_action_fails_after_opening_stripe() {
+    let h = setup();
+    h.on_command("vcs.commit", |_| {
+        Err(Error::Invalid("focus unavailable".into()))
+    });
+    let mut p = GitCommitAuto::default();
+    let (_, key) = project_key(&h.invocation()).unwrap();
+    p.generate(&h.invocation(), false).unwrap();
+    p.step(&key).unwrap();
+    p.action("apply-body", &h.invocation()).unwrap();
+    assert_eq!(h.commit_draft().unwrap().message, "feat: update");
+    assert!(p.statuses[&key].contains("手动打开"));
+}
+
+#[test]
+fn submit_does_not_open_commit_when_no_message_can_be_filled() {
+    let h = setup();
+    h.on_command("toolwindow.commit", |_| {
+        panic!("empty Submit must not open Commit")
+    });
+    let mut p = GitCommitAuto::default();
+    assert!(p.action("apply", &h.invocation()).is_err());
+    assert!(h.commit_draft().unwrap().message.is_empty());
 }
 
 #[test]

@@ -21,7 +21,7 @@ Git Commit Auto 是为 OpenIDEA 开发的 AI 提交信息生成与迭代标签�
 
 使用方法：安装插件后，从面板打开「设置」，新增 API 配置并点击「校验并保存」。在 Commit 面板勾选变更，生成并检查结果后填入提交信息。
 
-**「提交」按钮用所选正文或预览完整覆盖 Commit 消息，不执行 Git 提交。** Commit 中的手动修改不会回传到插件面板。 Commit 窗口未打开时，请手动打开；实际提交与推送由你在 OpenIDEA 中完成。
+**「提交」按钮用所选正文或预览完整覆盖 Commit 消息，不执行 Git 提交。** Commit 中的手动修改不会回传到插件面板。 授予“执行 IDE 命令”权限后，会自动打开侧栏式 Commit 并聚焦消息；独立弹窗模式或权限不可用时仍需手动打开。实际提交与推送由你在 OpenIDEA 中完成。
 
 当前版本适配官方 OpenIDEA 0.1.58（插件 API 1.21），无需修改主程序。设置与标签全局共享，生成结果按项目保存。
 
@@ -42,7 +42,7 @@ Git Commit Auto 是為 OpenIDEA 開發的 AI 提交訊息產生與迭代標籤�
 
 使用方式：安裝外掛程式後，從面板開啟設定，新增 API 設定並驗證儲存。在 Commit 面板勾選變更，產生並檢查結果後填入提交訊息。
 
-**「提交」按鈕以所選內文或預覽完整覆蓋 Commit 訊息，不執行 Git 提交。** Commit 中的手動修改不會回傳至外掛面板。 Commit 視窗尚未開啟時，請手動開啟；實際提交與推送由你在 OpenIDEA 中完成。
+**「提交」按鈕以所選內文或預覽完整覆蓋 Commit 訊息，不執行 Git 提交。** Commit 中的手動修改不會回傳至外掛面板。 授予「執行 IDE 命令」權限後，會自動開啟側欄式 Commit 並聚焦訊息；獨立對話框模式或權限不可用時仍需手動開啟。實際提交與推送由你在 OpenIDEA 中完成。
 
 目前版本適用於官方 OpenIDEA 0.1.58（外掛程式 API 1.21），無須修改主程式。設定與標籤全域共用，產生的結果依專案儲存。
 
@@ -63,7 +63,7 @@ Git Commit Auto brings AI commit messages and iteration tags to OpenIDEA. Genera
 
 Getting started: install the plugin, open Settings from its panel, add an API configuration, then validate and save it. Check changes in Commit, generate a message, review it and fill the editor.
 
-**Submit replaces the entire Commit message with the chosen body or preview; it does not run Git commit.** Native edits are never copied back into the read-only plugin panel. Open Commit manually if it is hidden. You perform the actual commit and push in OpenIDEA.
+**Submit replaces the entire Commit message with the chosen body or preview; it does not run Git commit.** Native edits are never copied back into the read-only plugin panel. With Execute IDE commands permission, Submit opens the Commit tool window and focuses its message. Modal Commit or unavailable permission requires manual opening. You perform the actual commit and push in OpenIDEA.
 
 This version targets official OpenIDEA 0.1.58, plugin API 1.21, without modifying the application. Settings and tags are global; generated results stay with their project.
 
@@ -84,7 +84,7 @@ Git Commit Auto는 OpenIDEA에서 AI 커밋 메시지 생성과 이터레이션 
 
 사용 방법: 설치 후 패널에서 설정을 열고 API 설정을 추가한 뒤 검증하여 저장합니다. Commit에서 변경 사항을 선택하고 메시지를 생성한 다음, 내용을 확인하고 편집기에 넣으세요.
 
-**제출 버튼은 선택한 본문이나 미리 보기로 Commit 메시지 전체를 덮어씁니다.** Commit에서 직접 수정한 내용은 읽기 전용 플러그인 패널로 복사되지 않습니다. Commit 창이 닫혀 있으면 직접 여세요. 실제 커밋과 푸시는 OpenIDEA에서 사용자가 수행합니다.
+**제출 버튼은 선택한 본문이나 미리 보기로 Commit 메시지 전체를 덮어씁니다.** Commit에서 직접 수정한 내용은 읽기 전용 플러그인 패널로 복사되지 않습니다. IDE 명령 실행 권한이 있으면 Commit 도구 창을 열고 메시지에 초점을 맞춥니다. 모달 Commit 또는 권한이 없는 경우 직접 여세요. 실제 커밋과 푸시는 OpenIDEA에서 사용자가 수행합니다.
 
 공식 OpenIDEA 0.1.58과 플러그인 API 1.21을 대상으로 하며, 앱 수정이 필요하지 않습니다. 설정과 태그는 전역으로 공유하고 생성 결과는 프로젝트별로 보관합니다.
 
@@ -105,7 +105,7 @@ Git Commit Auto génère des messages de commit avec l'IA et gère les étiquett
 
 Pour commencer, installez le plugin, ouvrez ses paramètres, ajoutez une configuration API, puis validez-la et enregistrez-la. Cochez les modifications dans Commit, générez un message, relisez-le et insérez-le dans l'éditeur.
 
-**Le bouton de soumission remplace tout le message Commit par le texte ou l’aperçu choisi.** Les modifications dans Commit ne sont jamais recopiées dans le panneau en lecture seule. Ouvrez Commit manuellement s'il est masqué. Vous effectuez vous-même le commit et le push dans OpenIDEA.
+**Le bouton de soumission remplace tout le message Commit par le texte ou l’aperçu choisi.** Les modifications dans Commit ne sont jamais recopiées dans le panneau en lecture seule. Avec l’autorisation d’exécuter les commandes IDE, le bouton ouvre la fenêtre d’outils Commit et cible le message. En mode modal ou sans cette autorisation, ouvrez Commit manuellement. Vous effectuez vous-même le commit et le push dans OpenIDEA.
 
 Cette version cible OpenIDEA officiel 0.1.58 et l'API de plugins 1.21, sans modification de l'application. Les paramètres et les étiquettes sont globaux ; les résultats restent propres à chaque projet.
 
@@ -126,7 +126,7 @@ Git Commit Auto generuje wiadomości commitów za pomocą AI i zarządza etykiet
 
 Pierwsze kroki: zainstaluj wtyczkę, otwórz jej ustawienia, dodaj konfigurację API, zweryfikuj ją i zapisz. Zaznacz zmiany w Commit, wygeneruj wiadomość, sprawdź ją i wstaw do edytora.
 
-**Przycisk zatwierdzania zastępuje całą wiadomość Commit wybraną treścią lub podglądem.** Ręczne zmiany w Commit nie są kopiowane do panelu tylko do odczytu. Jeśli Commit jest ukryty, otwórz go ręcznie. Właściwy commit i push wykonujesz samodzielnie w OpenIDEA.
+**Przycisk zatwierdzania zastępuje całą wiadomość Commit wybraną treścią lub podglądem.** Ręczne zmiany w Commit nie są kopiowane do panelu tylko do odczytu. Z uprawnieniem do wykonywania poleceń IDE przycisk otwiera okno narzędzi Commit i ustawia fokus na wiadomości. W trybie modalnym lub bez uprawnienia otwórz Commit ręcznie. Właściwy commit i push wykonujesz samodzielnie w OpenIDEA.
 
 Ta wersja jest przeznaczona dla oficjalnego OpenIDEA 0.1.58 i API wtyczek 1.21, bez modyfikowania aplikacji. Ustawienia i etykiety są globalne, a wyniki pozostają przypisane do projektu.
 
@@ -147,7 +147,7 @@ Git Commit Auto gera mensagens de commit com IA e gerencia etiquetas de iteraç�
 
 Para começar, instale o plugin, abra suas configurações, adicione uma configuração de API, valide e salve. Marque as alterações em Commit, gere a mensagem, revise e preencha o editor.
 
-**O botão de envio substitui toda a mensagem do Commit pelo texto ou pela prévia escolhida.** Edições no Commit não são copiadas para o painel somente para leitura. Abra Commit manualmente se estiver oculto. O commit e o push são executados por você no OpenIDEA.
+**O botão de envio substitui toda a mensagem do Commit pelo texto ou pela prévia escolhida.** Edições no Commit não são copiadas para o painel somente para leitura. Com permissão para executar comandos da IDE, o botão abre a janela de ferramentas Commit e foca a mensagem. No modo modal ou sem permissão, abra Commit manualmente. O commit e o push são executados por você no OpenIDEA.
 
 Esta versão foi desenvolvida para o OpenIDEA oficial 0.1.58 e a API de plugins 1.21, sem modificar o aplicativo. Configurações e etiquetas são globais; os resultados ficam vinculados a cada projeto.
 
@@ -168,7 +168,7 @@ Git Commit Auto genera mensajes de commit con IA y administra etiquetas de itera
 
 Para empezar, instala el plugin, abre su configuración, agrega una configuración de API, valídala y guárdala. Marca los cambios en Commit, genera el mensaje, revísalo e insértalo en el editor.
 
-**El botón de envío sustituye todo el mensaje de Commit por el texto o la vista previa elegidos.** Las ediciones en Commit no se copian al panel de solo lectura. Abre Commit manualmente si está oculto. Tú realizas el commit y el push en OpenIDEA.
+**El botón de envío sustituye todo el mensaje de Commit por el texto o la vista previa elegidos.** Las ediciones en Commit no se copian al panel de solo lectura. Con permiso para ejecutar comandos del IDE, el botón abre la ventana de herramientas Commit y enfoca el mensaje. En modo modal o sin permiso, abre Commit manualmente. Tú realizas el commit y el push en OpenIDEA.
 
 Esta versión está diseñada para OpenIDEA oficial 0.1.58 y la API de plugins 1.21, sin modificar la aplicación. La configuración y las etiquetas son globales; los resultados se guardan por proyecto.
 
@@ -189,7 +189,7 @@ Git Commit Auto, OpenIDEA için yapay zekâ ile commit mesajı oluşturma ve ite
 
 Başlamak için eklentiyi yükleyin, panelden ayarları açın, bir API yapılandırması ekleyip doğrulayarak kaydedin. Commit'te değişiklikleri işaretleyin, mesajı oluşturup inceleyin ve düzenleyiciye aktarın.
 
-**Gönder düğmesi, Commit mesajının tamamını seçilen metin veya önizlemeyle değiştirir.** Commit içinde yapılan düzenlemeler salt okunur eklenti paneline kopyalanmaz. Commit gizliyse elle açın. Asıl commit ve push işlemlerini OpenIDEA'da siz yaparsınız.
+**Gönder düğmesi, Commit mesajının tamamını seçilen metin veya önizlemeyle değiştirir.** Commit içinde yapılan düzenlemeler salt okunur eklenti paneline kopyalanmaz. IDE komutlarını yürütme izniyle düğme Commit araç penceresini açar ve mesaja odaklanır. Modal modda veya izin yoksa Commit’i elle açın. Asıl commit ve push işlemlerini OpenIDEA'da siz yaparsınız.
 
 Bu sürüm, uygulamada değişiklik yapmadan resmî OpenIDEA 0.1.58 ve eklenti API 1.21 ile çalışmak üzere hazırlanmıştır. Ayarlar ve etiketler geneldir; oluşturulan sonuçlar projeye özeldir.
 

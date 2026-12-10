@@ -226,5 +226,13 @@
   "正在连接生成服务；请在底部任务进度中取消": "Connecting; cancel using the task progress at the bottom",
   "按模型返回的数据实时更新；请在底部任务进度中取消": "Showing real API output; cancel using the task progress at the bottom",
   "接收真实模型输出；请在底部任务进度中取消": "Receiving real API output; cancel using the task progress at the bottom",
-  "正在接收模型输出；请在 OpenIDEA 底部任务进度中取消": "Receiving model output; cancel using the task progress at the bottom of OpenIDEA"
+  "正在接收模型输出；请在 OpenIDEA 底部任务进度中取消": "Receiving model output; cancel using the task progress at the bottom of OpenIDEA",
+  "确认": "Confirm",
+  "确定删除标签「{tag}」？": "Delete tag “{tag}”?",
+  "否(N)": "No (N)",
+  "是(Y)": "Yes (Y)",
+  "有未保存的修改": "Unsaved changes",
+  "已打开 Commit 窗口并填入提交信息": "Commit opened and message filled",
+  "已填入提交信息；请授予执行 IDE 命令权限以自动打开 Commit 窗口": "Message filled; grant Execute IDE commands permission to open Commit automatically",
+  "已填入提交信息；当前无法自动打开 Commit 窗口，请手动打开": "Message filled; Commit cannot be opened automatically here. Open it manually"
 }

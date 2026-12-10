@@ -34,8 +34,20 @@
   .tag-delete { visibility: hidden; border: 0; background: transparent; color: var(--openidea-fg-muted); font-size: 11px; min-height: 20px; padding: 2px 6px; }
   .tag.selected .tag-delete { visibility: visible; }
   .tag-delete:hover:not(:disabled) { color: var(--openidea-danger); background: transparent; }
-  #delete-confirm { overflow-wrap: anywhere; padding: 4px 0; }
-  #delete-confirm button { margin-left: 6px; }
+  #delete-confirm { position: fixed; inset: 0; margin: auto; width: min(320px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto; padding: 0; border: 1px solid color-mix(in srgb, var(--openidea-fg) 22%, var(--openidea-border)); border-radius: 10px; background: var(--openidea-bg); color: var(--openidea-fg); box-shadow: 0 16px 48px #0006, 0 2px 8px #0004; overflow-wrap: anywhere; }
+  #delete-confirm::backdrop { background: #0009; }
+  #delete-confirm[open] { animation: confirm-enter 180ms cubic-bezier(.16,1,.3,1); }
+  #delete-title { margin: 0; padding: 7px 16px; background: #f7f8fa; color: #35373d; border-bottom: 1px solid #d8dbe0; font-size: 13px; line-height: 18px; font-weight: 600; }
+  .confirm-content { display: flex; align-items: flex-start; gap: 18px; padding: 20px 24px 24px; }
+  .confirm-symbol { display: grid; place-items: center; flex: 0 0 24px; height: 24px; border-radius: 50%; background: #356bdc; color: #fff; font: 600 18px/1 system-ui; }
+  #delete-description { margin: 2px 0 0; min-width: 0; font-size: 13px; line-height: 1.6; }
+  #delete-target { white-space: pre-wrap; }
+  .confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 0 22px 18px; }
+  .confirm-actions button { min-width: 72px; min-height: 26px; padding: 3px 12px; font-weight: 500; background: color-mix(in srgb, var(--openidea-bg-input) 84%, var(--openidea-fg)); }
+  #delete-yes { color: #fff; background: #356bdc; border-color: #356bdc; }
+  #delete-yes:hover:not(:disabled) { background: #2f60c8; border-color: #2f60c8; }
+  #delete-yes:active:not(:disabled) { background: #2853b0; border-color: #2853b0; }
+  @keyframes confirm-enter { from { opacity: 0; } to { opacity: 1; } }
   .add-row { display: flex; gap: 5px; }
   #new-tag { flex: 1; width: 0; }
   textarea { display: block; width: 100%; flex: 1; min-height: 48px; resize: none; padding: 0; border: 0; border-radius: 0; background: var(--openidea-bg-input); line-height: 1.4; overflow-wrap: anywhere; font-family: var(--openidea-font-mono, monospace); font-size: 12px; }
@@ -47,14 +59,13 @@
   #status.visible { bottom: 34px; left: 4px; right: 4px; width: auto; height: auto; clip-path: none; padding: 6px; background: var(--openidea-bg-elevated); color: var(--openidea-fg); border: 1px solid var(--openidea-border); overflow-wrap: anywhere; z-index: 1; pointer-events: none; }
   #status.error { color: var(--openidea-danger); }
   [hidden] { display: none !important; }
-  @media (prefers-reduced-motion: reduce) { button { transition: none; } button:active:not(:disabled) { transform: none; } }
+  @media (prefers-reduced-motion: reduce) { #delete-confirm[open] { animation: none; } button { transition: none; } button:active:not(:disabled) { transform: none; } }
 </style>
 <main id="panel" aria-label="Git Commit Auto">
   <div class="branch"><span class="muted">当前分支：</span><strong id="branch">—</strong><button class="settings" data-action="settings" title="插件设置" aria-label="插件设置">设置</button></div>
   <div class="sections" id="sections">
     <fieldset><legend>标签</legend>
       <div id="tags" role="radiogroup" aria-label="迭代标签"></div>
-      <div id="delete-confirm" hidden role="group" aria-label="删除迭代标签"><span id="delete-target"></span><button id="delete-yes" type="button">删除</button><button id="delete-no" type="button">取消</button></div>
       <div class="add-row"><input id="new-tag" type="text" placeholder="输入标签名称..." aria-label="标签名称" autocomplete="off"><button id="add" type="button">添加</button></div>
     </fieldset>
     <div class="splitter" role="separator" aria-orientation="horizontal" aria-label="调整标签区域高度" tabindex="0" data-split="0"></div>
@@ -70,6 +81,11 @@
   </div>
   <div id="status" role="status" aria-live="polite">正在加载…</div><button id="reconnect" hidden>重新连接面板</button>
 </main>
+<dialog id="delete-confirm" role="alertdialog" aria-labelledby="delete-title" aria-describedby="delete-description">
+  <h2 id="delete-title">确认</h2>
+  <div class="confirm-content"><span class="confirm-symbol" aria-hidden="true">?</span><p id="delete-description"><span id="delete-before"></span><span id="delete-target"></span><span id="delete-after"></span></p></div>
+  <div class="confirm-actions"><button id="delete-no" type="button" accesskey="n" autofocus>否(N)</button><button id="delete-yes" type="button" accesskey="y">是(Y)</button></div>
+</dialog>
 <script>
 (() => {
   'use strict';
@@ -82,7 +98,7 @@
     locale = s.locale; translations = s.translations || {}; document.documentElement.lang = locale;
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let n; n = walker.nextNode();) {
-      if (n.parentElement.closest('script,style,#tags,#delete-target,#branch,#status,textarea')) continue;
+      if (n.parentElement.closest('script,style,#tags,#delete-description,#branch,#status,textarea')) continue;
       const original = originals.get(n) || n.textContent; originals.set(n,original);
       const key = original.trim(); if (key) n.textContent = original.replace(key,t(key));
     }
@@ -97,6 +113,7 @@
     }
     for (const button of document.querySelectorAll('[data-action=copy],[data-action=copy-body]')) button.textContent=t(button.copyFeedback?'已复制':'复制');
     for (const [tag,row] of tagRows) { const button=row.querySelector('button'); button.textContent=t('删除'); button.setAttribute('aria-label',t('删除')+' '+tag); }
+    if (deleteTarget !== undefined) deletePrompt();
   }
   const client = [...crypto.getRandomValues(new Uint32Array(4))].join('-');
   const $ = id => document.getElementById(id);
@@ -107,8 +124,18 @@
   const retiredEpochs = new Set();
   const pending = new Map();
   const deferred = [];
-  let queuedTag, actorBusy = false, activitySerial = 0, syncing = false, deleteTarget;
-  function closeDelete() { deleteTarget = undefined; $('delete-confirm').hidden = true; }
+  let queuedTag, actorBusy = false, activitySerial = 0, syncing = false, deleteTarget, deleteTrigger;
+  function deletePrompt() {
+    const parts = t('确定删除标签「{tag}」？').split('{tag}');
+    $('delete-before').textContent = parts[0]; $('delete-target').textContent = deleteTarget;
+    $('delete-after').textContent = parts.slice(1).join('{tag}');
+  }
+  function closeDelete() {
+    const wasOpen = $('delete-confirm').open;
+    deleteTarget = undefined; $('delete-confirm').close();
+    if (wasOpen) (deleteTrigger?.isConnected ? deleteTrigger : $('new-tag')).focus({preventScroll:true});
+    deleteTrigger = undefined;
+  }
   async function synchronize() {
     if (syncing) return;
     syncing = true;
@@ -217,8 +244,8 @@
           const remove = document.createElement('button'); remove.className = 'tag-delete'; remove.textContent = t('删除');
           remove.setAttribute('aria-label', `${t('删除')} ${tag}`);
           remove.addEventListener('click', () => {
-            deleteTarget = tag; $('delete-target').textContent = tag;
-            $('delete-confirm').hidden = false; $('delete-no').focus();
+            deleteTarget = tag; deleteTrigger = remove; deletePrompt();
+            $('delete-confirm').showModal(); $('delete-no').focus({preventScroll:true});
           });
           label.append(radio, text); row.append(label, remove); tagRows.set(tag, row);
         }
@@ -291,6 +318,7 @@
     if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); addTag(); }
   });
   $('delete-no').addEventListener('click', closeDelete);
+  $('delete-confirm').addEventListener('cancel', e => { e.preventDefault(); closeDelete(); });
   $('delete-yes').addEventListener('click', () => {
     const value = deleteTarget; closeDelete();
     if (value !== undefined) transact(async () => { await request({type:'deleteTag', value}); });
@@ -330,5 +358,16 @@
   setInterval(() => { if (state?.busy || actorBusy || working) synchronize(); }, 5000);
   controls();
   transact(() => request({type:'ready'}));
+  // OpenIDEA retains hidden tool-window iframes. Document visibility does not
+  // change with an ancestor's display:none; intersection does cross that boundary.
+  let panelVisible;
+  new IntersectionObserver(entries => {
+    const visible = entries[entries.length - 1].isIntersecting;
+    const reopened = panelVisible === false && visible;
+    panelVisible = visible;
+    if (reopened && !state?.busy && !actorBusy) {
+      transact(async () => { if (panelVisible) await request({type:'shown'}); });
+    }
+  }).observe(document.documentElement);
 })();
 </script>

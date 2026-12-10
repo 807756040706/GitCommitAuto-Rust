@@ -50,6 +50,14 @@ function bridge(initialError) {
     const w=iframe.contentWindow;await wait(()=>w.document.getElementById('status').textContent===(initialError?'first ready failed':'ready'));return w;
   }
   let w=await boot(), h=w.testHost, d=w.document;
+  // The official host hides mounted tool windows rather than reloading frames.
+  iframe.scrollIntoView();
+  await new Promise(r=>setTimeout(r,100));
+  const opened=h.calls.filter(r=>r.event.type==='shown').length;
+  iframe.hidden=true;await new Promise(r=>setTimeout(r,100));
+  iframe.hidden=false;iframe.scrollIntoView();
+  await wait(()=>h.calls.filter(r=>r.event.type==='shown').length===opened+1);
+  await wait(()=>d.getElementById('add').getAttribute('aria-disabled')==='false');
   // Ordinary actions must not dim the entire panel or disturb the editor.
   h.delay=80;
   const stableBody=d.getElementById('body'), stableTag=d.querySelector('#tags input');
@@ -64,7 +72,7 @@ function bridge(initialError) {
   h.state.mergeTag=true;h.emit();
   h.generated('docs: click once');d.querySelector('[data-action=apply]').click();
   await wait(()=>h.applied==='[验收] docs: click once' && d.querySelector('[data-action=apply]').getAttribute('aria-disabled')==='false');
-  const passed=['ordinary actions retain controls, nodes and focus','read-only generated message is applied in one click'];
+  const passed=['cached iframe reopening signals panel visibility','ordinary actions retain controls, nodes and focus','read-only generated message is applied in one click'];
   check([...d.querySelectorAll('legend')].map(e=>e.textContent).join('|')==='标签|不拼接标签|拼接标签','IDEA section titles differ');
   check(d.querySelector('[data-action=apply-body]').textContent==='提交' && d.querySelector('[data-action=apply]').textContent==='提交','submit labels differ');
   check(!d.querySelector('[data-action=regenerate]') && !d.querySelector('.tag-tools'),'extra toolbar controls remain');
@@ -73,10 +81,21 @@ function bridge(initialError) {
   await wait(()=>d.querySelectorAll('.tag').length===2 && d.getElementById('add').getAttribute('aria-disabled')==='false');
   check(d.querySelector('.tag')===firstRow,'adding a tag recreated existing rows');
   h.generated('docs: dirty before delete');h.delay=50;
-  d.querySelector('.tag.selected button').click();
-  check(!d.getElementById('delete-confirm').hidden,'delete confirmation missing');
+  const deleteButton=d.querySelector('.tag.selected button');deleteButton.focus();deleteButton.click();
+  const confirmation=d.getElementById('delete-confirm');
+  check(d.getElementById('delete-description').textContent==='确定删除标签「第二个标签」？','confirmation lost tag prompt');
+  check(d.getElementById('delete-no').textContent==='否(N)'&&d.getElementById('delete-yes').textContent==='是(Y)','confirmation actions differ from reference');
+  check(confirmation.matches('dialog:modal'),'delete confirmation is not a modal dialog');
+  const bounds=confirmation.getBoundingClientRect();
+  check(Math.abs(bounds.x+bounds.width/2-w.innerWidth/2)<2 && Math.abs(bounds.y+bounds.height/2-w.innerHeight/2)<2,'delete confirmation is not centered in the panel');
+  check(d.activeElement===d.getElementById('delete-no'),'Cancel must have initial focus');
+  d.getElementById('new-tag').focus();
+  check(confirmation.contains(d.activeElement),'background input escaped the modal');
   d.getElementById('delete-no').click();
+  check(!confirmation.open && d.activeElement===deleteButton,'cancel must close and restore focus');
   check(!h.calls.some(r=>r.event.type==='deleteTag'),'cancelled deletion reached host');
+  deleteButton.click();confirmation.dispatchEvent(new w.Event('cancel',{cancelable:true}));
+  check(!confirmation.open && !h.calls.some(r=>r.event.type==='deleteTag'),'Escape cancellation must not delete');
   d.querySelector('.tag.selected button').click();d.getElementById('delete-yes').click();h.state.selected='验收';h.emit();
   await wait(()=>d.querySelectorAll('.tag').length===1 && d.getElementById('add').getAttribute('aria-disabled')==='false');h.delay=5;
   check(h.calls.some(r=>r.event.type==='deleteTag'&&r.event.value==='第二个标签'),'row delete lost its target during a slow save');
@@ -91,7 +110,7 @@ function bridge(initialError) {
   input.value='视频剪辑优化';input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
   await wait(()=>h.state.tags.includes('视频剪辑优化') && d.getElementById('add').getAttribute('aria-disabled')==='false');
   check(h.state.tags.filter(t=>t==='视频剪辑优化').length===1,'deleted tag could not be re-added exactly once');
-  passed.push('sandboxed add, IME guard, inline cancel/confirm and deleted-name reuse');
+  passed.push('sandboxed modal confirmation, cancellation, focus isolation and deleted-name reuse');
   h.state.selected='验收';h.emit();
 
   const english=await (await fetch('../locales/en.json')).json();
@@ -99,6 +118,13 @@ function bridge(initialError) {
   check(d.querySelector('[data-action=settings]').textContent==='Settings','settings entry does not follow host locale');
   check(d.querySelector('[data-action=apply]').textContent==='Submit','submit entry does not follow host locale');
   check(d.querySelector('.tag').textContent.includes('验收'),'locale changed the user tag');
+  d.querySelector('.tag.selected button').click();
+  check(d.getElementById('delete-description').textContent==='Delete tag “验收”?','localized confirmation changed target or template');
+  check(d.getElementById('delete-no').textContent==='No (N)','localized No action missing');
+  h.state.locale='zh-CN';h.state.translations={};h.emit();
+  check(d.getElementById('delete-description').textContent==='确定删除标签「验收」？','open confirmation did not follow locale');
+  d.getElementById('delete-no').click();
+  h.state.locale='en';h.state.translations=english;h.emit();
   const localizedCopy=d.querySelector('[data-action=copy-body]');localizedCopy.click();
   await wait(()=>localizedCopy.textContent==='Copied');
   h.state.locale='zh-CN';h.state.translations={};h.emit();
@@ -190,8 +216,10 @@ function bridge(initialError) {
   passed.push('failed cross-project generation discards pending tags and restores selection');
 
   w=await boot();h=w.testHost;d=w.document;
+  const focusedCopy=d.querySelector('[data-action=copy-body]');focusedCopy.focus();
   h.serial=100;h.emit();h.epoch='instance-2';h.serial=0;h.state.body='docs: new instance';h.emit();
   check(d.getElementById('body').value==='docs: new instance','reclaimed instance rejected');
+  check(d.activeElement===focusedCopy,'actor restart without a dialog stole focus');
   h.emit({epoch:'instance-1',serial:200,state:{...h.state,body:'stale'}});
   check(d.getElementById('body').value==='docs: new instance','retired epoch accepted');passed.push('instance reclamation and retired messages');
   h.drop=true;const callCount=h.calls.length;d.querySelector('[data-action=apply]').click();

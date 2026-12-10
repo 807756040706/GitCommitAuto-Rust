@@ -1,6 +1,6 @@
 id = "zhanghl.git-commit-auto"
 name = "Git Commit Auto"
-version = "1.1.0"
+version = "1.1.1"
 description = "Commit messages with custom APIs, global iteration tags and draft protection."
 authors = ["zhanghl"]
 license = "MIT"
@@ -12,12 +12,13 @@ activation = ["on-command:*", "on-view:commit-auto", "on-event:settings-changed"
 
 [capabilities]
 required = ["project.read", "vcs.read", "vcs.write", "storage", "events", "clipboard"]
-optional = ["secrets", "net:ask", "events.input"]
+optional = ["secrets", "net:ask", "events.input", "ide.commands"]
 
 [[contributes.dialogs]]
 id = "settings-dialog"
 title = "Git Commit Auto — Settings"
 web = "ui/settings.html"
+popup = true
 width = 940
 height = 820
 

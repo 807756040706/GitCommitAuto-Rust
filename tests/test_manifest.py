@@ -18,6 +18,7 @@ class ManifestContract(unittest.TestCase):
         self.assertNotIn('settings', manifest['contributes'])
         dialog = manifest['contributes']['dialogs'][0]
         self.assertEqual(dialog['id'], 'settings-dialog')
+        self.assertTrue(dialog.get('popup'), 'Custom footer requires popup chrome without a host Close row')
         self.assertTrue((ROOT / dialog['web']).is_file())
         secrets = [x['name'] for x in manifest['contributes']['secrets']]
         self.assertEqual(len(secrets), len(set(secrets)))
